@@ -677,6 +677,40 @@ def test_the_frozen_copy_carries_its_own_stylesheet_and_no_app(built):
     assert ".report-page" in styles and ".bar-table" in styles
 
 
+def test_frozen_report_carries_noindex_follow_and_leaves_sitemap_while_latest_stays_indexed(built, tmp_path):
+    site, db, stats_path, *_ = built
+    latest = _page(site, PAGES[0])
+    frozen = _page(site, PAGES[1])
+    assert '<meta name="robots" content="index, follow' in latest and "noindex" not in latest
+    assert '<meta name="robots" content="noindex, follow">' in frozen
+    assert f'<link rel="canonical" href="https://porchlamp.org/black-holes/{SNAPSHOT}/">' in frozen
+
+    sitemap = _page(site, "sitemap-pages.xml")
+    assert "<loc>https://porchlamp.org/black-holes/</loc>" in sitemap
+    assert f"<loc>https://porchlamp.org/black-holes/{SNAPSHOT}/</loc>" not in sitemap
+
+    copy_dir = _copy_site(site, tmp_path)
+    frozen_path = copy_dir / PAGES[1]
+    frozen_path.write_text(
+        frozen_path.read_text(encoding="utf-8").replace(
+            '<meta name="robots" content="noindex, follow">',
+            '<meta name="robots" content="index, follow">',
+        ),
+        encoding="utf-8",
+    )
+    sitemap_path = copy_dir / "sitemap-pages.xml"
+    sitemap_path.write_text(
+        sitemap_path.read_text(encoding="utf-8").replace(
+            "</urlset>",
+            f"  <url>\n    <loc>https://porchlamp.org/black-holes/{SNAPSHOT}/</loc>\n  </url>\n</urlset>",
+        ),
+        encoding="utf-8",
+    )
+    errors = verify_static_export.verify_report(db, stats_path, copy_dir, evidence_files=_evidence_files(built), log=lambda _line: None)["errors"]
+    assert any(PAGES[1] in e and "asks not to be indexed" in e for e in errors), errors
+    assert any(f"/black-holes/{SNAPSHOT}/ is out of sitemap-pages.xml" in e for e in errors), errors
+
+
 def test_the_export_ships_what_the_carried_frozen_copies_link_and_the_verifier_names_a_missing_file(built, tmp_path):
     """A publish carries the older frozen copies from the published tree, never drawn again, and mirrors the export: the
     export ships every file they link from the site root (``export_static.CARRIED_FROZEN_ASSETS``), and the verifier

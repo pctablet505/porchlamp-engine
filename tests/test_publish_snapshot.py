@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -158,6 +159,38 @@ def test_stage_site_preserves_operational_files_frozen_reports_and_one_prior_dat
     assert sorted(p.name for p in (target / "data").iterdir() if p.is_dir()) == ["2026-10-26", "2026-10-28"]
     assert f"Measured on the {sid} snapshot" in (target / "README.md").read_text(encoding="utf-8")
     assert f'version: "{sid}"' in (target / "CITATION.cff").read_text(encoding="utf-8")
+
+
+def test_stage_site_rewrites_carried_frozen_html_to_noindex_follow(tmp_path):
+    target = tmp_path / "porchlamp-site"
+    (target / "black-holes" / "2026-10-25").mkdir(parents=True)
+    (target / "black-holes" / "2026-10-25" / "index.html").write_text(
+        '<!doctype html><html><head>\n  <meta name="robots" content="index, follow, max-image-preview:large">\n</head></html>\n',
+        encoding="utf-8",
+    )
+    (target / "first-pull-requests" / "2026-10-26").mkdir(parents=True)
+    (target / "first-pull-requests" / "2026-10-26" / "index.html").write_text(
+        "<!doctype html><html><head>\n  <title>Old</title>\n</head></html>\n",
+        encoding="utf-8",
+    )
+    (target / "black-holes" / "2026-10-24").mkdir(parents=True)
+    already_noindex = '<!doctype html><html><head>\n  <meta name="robots" content="noindex, follow">\n</head></html>\n'
+    (target / "black-holes" / "2026-10-24" / "index.html").write_text(already_noindex, encoding="utf-8")
+
+    exported = tmp_path / "exported"
+    sid = "2026-10-28"
+    (exported / "data" / sid).mkdir(parents=True)
+    (exported / "data" / sid / "snapshot.json").write_text(json.dumps({**SAMPLE_SNAPSHOT, "snapshot_id": sid}), encoding="utf-8")
+    (exported / "index.html").write_text("home", encoding="utf-8")
+
+    pub_mod.stage_site(exported, target, sid)
+
+    bh_25 = (target / "black-holes" / "2026-10-25" / "index.html").read_text(encoding="utf-8")
+    fpr_26 = (target / "first-pull-requests" / "2026-10-26" / "index.html").read_text(encoding="utf-8")
+    bh_24 = (target / "black-holes" / "2026-10-24" / "index.html").read_text(encoding="utf-8")
+    assert re.findall(r'<meta name="robots" content="([^"]*)"', bh_25) == ["noindex, follow"]
+    assert re.findall(r'<meta name="robots" content="([^"]*)"', fpr_26) == ["noindex, follow"]
+    assert bh_24 == already_noindex
 
 
 def test_stage_site_refuses_any_github_directory(tmp_path):

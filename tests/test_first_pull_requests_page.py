@@ -389,11 +389,19 @@ def test_the_page_head_is_the_reports_and_loads_one_script_of_its_own() -> None:
     html = page.report_page(record(), exported_on=date(2026, 11, 2))
     assert "<title>In most open source projects we measured, one person gives most of the first answers | Porchlamp</title>" in html
     assert '<link rel="canonical" href="https://porchlamp.org/first-pull-requests/">' in html
+    assert '<meta name="robots" content="index, follow' in html and "noindex" not in html
     assert 'src="/first-pull-requests-page.js"' in html
     assert 'src="/app.js"' not in html
     assert '"@type": "Article"' in html or '"@type":"Article"' in html
     description = page.fill_text(record()["sentences"]["description"], record()["values"])
     assert len(description) <= 160
+
+
+def test_the_frozen_copy_carries_noindex_follow_and_self_canonical() -> None:
+    frozen = page.report_page(record(), exported_on=date(2026, 11, 2), frozen=True)
+    assert '<link rel="canonical" href="https://porchlamp.org/first-pull-requests/2026-11-02/">' in frozen
+    assert '<meta name="robots" content="noindex, follow">' in frozen
+    assert "/app.js" not in frozen and "/first-pull-requests-page.js" not in frozen
 
 
 def test_the_lookup_page_loads_its_own_script_and_no_app() -> None:

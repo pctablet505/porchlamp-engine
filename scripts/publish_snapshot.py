@@ -340,6 +340,18 @@ def audit_staged_site(target_site: Path) -> None:
 #: The reports whose dated folders (``<report>/<snapshot_id>/``) are frozen copies for citations: a publish keeps
 #: every earlier one, since the export writes only the current snapshot's.
 FROZEN_REPORT_DIRS = ("black-holes", "first-pull-requests")
+_ROBOTS_META_RE = re.compile(r'<meta\s+name="robots"\s+content="[^"]*"\s*/?>', re.IGNORECASE)
+
+
+def _ensure_frozen_noindex(html_text: str) -> str:
+    """Ensure a carried historical frozen HTML copy advertises ``noindex, follow`` so only live reports compete in search."""
+    noindex_tag = '<meta name="robots" content="noindex, follow">'
+    if _ROBOTS_META_RE.search(html_text):
+        return _ROBOTS_META_RE.sub(noindex_tag, html_text, count=1)
+    head_close = re.search(r"</head>", html_text, re.IGNORECASE)
+    if head_close is not None:
+        return f"{html_text[:head_close.start()]}  {noindex_tag}\n{html_text[head_close.start():]}"
+    return html_text
 
 
 def stage_site(
@@ -433,6 +445,12 @@ def stage_site(
                 dst = target_site / folder / child.name
                 if not dst.exists():
                     shutil.move(str(child), str(dst))
+                    index_html = dst / "index.html"
+                    if index_html.is_file() and not index_html.is_symlink():
+                        original = index_html.read_text(encoding="utf-8")
+                        updated = _ensure_frozen_noindex(original)
+                        if updated != original:
+                            index_html.write_text(updated, encoding="utf-8")
 
         if (hold_dir / "data").is_dir():
             (target_site / "data").mkdir(parents=True, exist_ok=True)

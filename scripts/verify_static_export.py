@@ -851,6 +851,18 @@ def _shipped_stylesheet(site: Path) -> str:
     return "".join(f"/* {href} */\n" + (site / href.lstrip("/")).read_text(encoding="utf-8").rstrip("\n") + "\n" for href in hrefs)
 
 
+def _robots_meta(text: str) -> list[str]:
+    return re.findall(r'<meta\s+name="robots"\s+content="([^"]*)"', text, re.IGNORECASE)
+
+
+def _check_report_sitemap(ledger: _Ledger, site: Path, live_path: str, frozen_path: str) -> None:
+    sitemap_pages = site / "sitemap-pages.xml"
+    if sitemap_pages.is_file():
+        listed = set(re.findall(r"<loc>https://porchlamp\.org(/[^<]*)</loc>", sitemap_pages.read_text(encoding="utf-8")))
+        ledger.equal(f"{live_path} is in sitemap-pages.xml", live_path in listed, True)
+        ledger.equal(f"{frozen_path} is out of sitemap-pages.xml", frozen_path in listed, False)
+
+
 def verify_report(db: Path, stats_path: Path, site: Path, *, evidence_files: Any = None, log=print) -> dict:
     """The report (``/black-holes/``, the app's report view drawn into the page at export) and its frozen copy, then
     the CSV, against the database, the API and the stats file. ``{"checked", "hooks", "csv_cells", "errors",
@@ -1055,15 +1067,19 @@ def verify_report(db: Path, stats_path: Path, site: Path, *, evidence_files: Any
         ledger.equal(f"{w} Article description", nodes["Article"]["description"], expected["description"])
         ledger.equal(f"{w} Article headline", nodes["Article"]["headline"], rp.copy_js_string("REPORT_H1"))
         ledger.equal(f"{w} Dataset url", dataset["url"], expected_url)
-        # what each page loads: the latest is the app's page; the frozen copy, no app and its own stylesheet
+        # what each page loads: the latest is the app's page; the frozen copy, no app, noindex, and its own stylesheet
         sheets = re.findall(r'<link rel="stylesheet" href="([^"]*)">', text)
         if label == "frozen":
+            ledger.equal(f"{w} asks not to be indexed", _robots_meta(text), ["noindex, follow"])
             ledger.equal(f"{w} stylesheets", sheets, [f"/black-holes/{sid}/styles.css"])
             ledger.equal(f"{w} loads no app", "/app.js" in text, False)
             ledger.equal(f"{w} is no page the app takes over", "data-prerendered" in text, False)
         else:
+            robots = _robots_meta(text)
+            ledger.equal(f"{w} allows indexing", bool(robots) and all(v.startswith("index, follow") and "noindex" not in v.lower() for v in robots), True)
             ledger.equal(f"{w} stylesheets", sheets, re.findall(r'<link rel="stylesheet" href="([^"]*)">', (site / "404.html").read_text(encoding="utf-8")))
             ledger.equal(f"{w} is the app's page", '<script type="module" src="/app.js"></script>' in text, True)
+    _check_report_sitemap(ledger, site, "/black-holes/", f"/black-holes/{sid}/")
     if "latest" in texts and "frozen" in texts:
         ledger.equal("latest and frozen draw the same report", _report_main(texts["frozen"]), _report_main(texts["latest"]))
     styles = site / "black-holes" / sid / "styles.css"
@@ -3242,8 +3258,10 @@ def verify_first_pull_requests(site: Path, stats_path: Path, *, sid: str, as_of:
     ledger.equal(f"{rel} links the lookup", "/lookup/" in page.links, True)
     ledger.equal(f"{rel} links its data file", f"/data/{sid}/{fpr_page.DATA_FILE}" in page.links, True)
     ledger.equal(f"{rel} canonical address", re.findall(r'<link rel="canonical" href="([^"]*)"', text), [f"{SITE_ORIGIN}/first-pull-requests/"])
+    robots = _robots_meta(text)
+    ledger.equal(f"{rel} allows indexing", bool(robots) and all(v.startswith("index, follow") and "noindex" not in v.lower() for v in robots), True)
     # the frozen copy for this snapshot, kept for citations: the same report under its own title and address, one
-    # stylesheet of its own (the site's joined), no script, and the report's data file beside it
+    # stylesheet of its own (the site's joined), noindex, no script, and the report's data file beside it
     frozen_rel = f"first-pull-requests/{sid}/index.html"
     frozen = (site / frozen_rel).read_text(encoding="utf-8") if (site / frozen_rel).is_file() else None
     ledger.equal(f"{frozen_rel} is a page of the export", frozen is not None, True)
@@ -3251,12 +3269,14 @@ def verify_first_pull_requests(site: Path, stats_path: Path, *, sid: str, as_of:
         ledger.equal(f"{frozen_rel} draws the same report", _report_main(frozen), _report_main(text))
         ledger.equal(f"{frozen_rel} title", [html.unescape(t) for t in re.findall(r"<title>([^<]*)</title>", frozen)], [f"{sentences['title']}, snapshot {sid} | Porchlamp"])
         ledger.equal(f"{frozen_rel} canonical address", re.findall(r'<link rel="canonical" href="([^"]*)"', frozen), [f"{SITE_ORIGIN}/first-pull-requests/{sid}/"])
+        ledger.equal(f"{frozen_rel} asks not to be indexed", _robots_meta(frozen), ["noindex, follow"])
         ledger.equal(f"{frozen_rel} stylesheets", re.findall(r'<link rel="stylesheet" href="([^"]*)">', frozen), [f"/first-pull-requests/{sid}/styles.css"])
         ledger.equal(f"{frozen_rel} loads no script of the report's", [s for s in re.findall(r'<script[^>]* src="([^"]*)"', frozen) if s != "/theme-init.js"], [])
         styles = site / "first-pull-requests" / sid / "styles.css"
         ledger.equal(f"first-pull-requests/{sid}/styles.css is the site's stylesheets, joined", styles.read_text(encoding="utf-8") if styles.is_file() else None, _shipped_stylesheet(site))
         beside = site / "first-pull-requests" / sid / fpr_page.DATA_FILE
         ledger.equal(f"first-pull-requests/{sid}/{fpr_page.DATA_FILE} is the report's data file", json.loads(beside.read_text(encoding="utf-8")) if beside.is_file() else None, record)
+    _check_report_sitemap(ledger, site, "/first-pull-requests/", f"/first-pull-requests/{sid}/")
     # the lookup: a form and nothing that runs before the button
     lookup_rel = "lookup/index.html"
     lookup = (site / lookup_rel).read_text(encoding="utf-8") if (site / lookup_rel).is_file() else ""

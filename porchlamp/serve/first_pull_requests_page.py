@@ -509,13 +509,16 @@ def frozen_path(record: Mapping[str, Any]) -> str:
 def report_page(record: Mapping[str, Any], *, exported_on: date, frozen: bool = False) -> str:
     """The report's page, for ``web/prerender.mjs`` to draw the header, nav, footer and the view into: the app's page with
     this report's head and its one script, loading no app. The frozen copy (``frozen=True``, at :func:`frozen_path`)
-    names its snapshot in the title, is its own canonical address, links one stylesheet of its own beside it (the site's
-    stylesheets joined, so a later change to them cannot reach it) and loads no script: the page reads whole without one."""
+    names its snapshot in the title, is its own canonical address, asks search engines not to index it (``noindex,
+    follow`` so only :data:`PATH` competes in search while citations still open), links one stylesheet of its own beside
+    it (the site's stylesheets joined, so a later change to them cannot reach it) and loads no script: the page reads
+    whole without one."""
     title = f"{record['sentences']['title']}, snapshot {record['snapshot_id']} | Porchlamp" if frozen else f"{record['sentences']['title']} | Porchlamp"
     description = fill_text(record["sentences"]["description"], record["values"])
     canonical = f"{rp.SITE}{frozen_path(record) if frozen else PATH}"
     built = rp.app_page(
-        title=title, description=description, head=rp._article_head(title=title, description=description, canonical=canonical),
+        title=title, description=description,
+        head=rp._article_head(title=title, description=description, canonical=canonical, noindex=frozen),
         stylesheets=(f"{frozen_path(record)}styles.css",) if frozen else None,
         scripts=() if frozen else rp.PAGE_SCRIPTS["first_pull_requests"][1:],
     )

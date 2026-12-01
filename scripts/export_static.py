@@ -767,14 +767,14 @@ def _write_home(out: Path, data: Path) -> None:
 
 
 def _sitemap_pages(out: Path, snapshot_id: str, published: str, listed: list[str]) -> str:
-    """``sitemap-pages.xml``: the site's own pages that this export wrote (the root, the report and its frozen copy,
-    the methodology, then the list views at ``listed``, :func:`listed_addresses`), in that order, each dated
+    """``sitemap-pages.xml``: the site's own indexable pages that this export wrote (the root, the live reports, the
+    lookup, the methodology, then the list views at ``listed``, :func:`listed_addresses`), in that order, each dated
     ``published`` (an ISO day): the day the export wrote them, not the day their data was measured, which can lie weeks
-    before a later export of the same snapshot. A page the export did not write is not listed, nor the ``/check/``
-    stub."""
+    before a later export of the same snapshot. Frozen snapshot report copies (``noindex, follow``) and the ``/check/``
+    stub are left out, as is any page the export did not write."""
     from porchlamp.serve import report_pages
 
-    paths = ["", "black-holes/", f"black-holes/{snapshot_id}/", "first-pull-requests/", "lookup/", "methodology/", *(a.lstrip("/") for a in listed)]
+    paths = ["", "black-holes/", "first-pull-requests/", "lookup/", "methodology/", *(a.lstrip("/") for a in listed)]
     urls = "".join(
         f"  <url>\n    <loc>{report_pages.SITE}/{p}</loc>\n    <lastmod>{published}</lastmod>\n  </url>\n"
         for p in paths if (out / p / "index.html").is_file()

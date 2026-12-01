@@ -275,10 +275,15 @@ def test_export_scan_passes_what_the_site_legitimately_carries(tmp_path):
 
 
 def test_the_page_sitemap_lists_only_the_pages_the_export_wrote_dated_with_the_snapshot(tmp_path):
-    """The root, the report, its frozen copy, the methodology and the list views it is given, in that order; a page the
-    export did not write (here the methodology and one of the two list views) is not listed, nor the /check/ stub."""
-    written = ["", "black-holes/", "black-holes/2026-10-17/", "check/", "rankings/2/"]
-    listed = [rel for rel in written if rel != "check/"]
+    """The root, the live reports, the methodology and the list views it is given, in that order; a page the export did
+    not write (here the methodology and one of the two list views), the frozen dated copies, and the /check/ stub are
+    not listed."""
+    written = [
+        "", "black-holes/", "black-holes/2026-10-17/", "first-pull-requests/", "first-pull-requests/2026-10-17/",
+        "check/", "rankings/2/",
+    ]
+    excluded = {"black-holes/2026-10-17/", "first-pull-requests/2026-10-17/", "check/"}
+    listed = [rel for rel in written if rel not in excluded]
     for rel in written:
         (tmp_path / rel).mkdir(parents=True, exist_ok=True)
         (tmp_path / rel / "index.html").write_text("<!doctype html>", encoding="utf-8")

@@ -194,6 +194,35 @@ def test_the_export_writes_the_frozen_copy_beside_the_report(tmp_path: Path) -> 
     assert json.loads((frozen / page_module.DATA_FILE).read_text(encoding="utf-8")) == record
     text = (frozen / "index.html").read_text(encoding="utf-8")
     assert re.findall(r'<link rel="canonical" href="([^"]*)"', text) == [f"https://porchlamp.org/first-pull-requests/{SID}/"]
+    assert '<meta name="robots" content="noindex, follow">' in text
+
+
+def test_verifier_checks_frozen_noindex_and_sitemap_exclusion(tmp_path: Path) -> None:
+    site = tmp_path / "site"
+    stats_path, as_of, target = build(site)
+    assert '<meta name="robots" content="index, follow' in target.read_text(encoding="utf-8")
+    frozen = site / "first-pull-requests" / SID / "index.html"
+    assert '<meta name="robots" content="noindex, follow">' in frozen.read_text(encoding="utf-8")
+
+    sitemap = site / "sitemap-pages.xml"
+    sitemap.write_text(
+        '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        "  <url><loc>https://porchlamp.org/first-pull-requests/</loc></url>\n</urlset>\n",
+        encoding="utf-8",
+    )
+    assert errors_of(site, stats_path, as_of) == []
+
+    frozen.write_text(
+        frozen.read_text(encoding="utf-8").replace('<meta name="robots" content="noindex, follow">', '<meta name="robots" content="index, follow">'),
+        encoding="utf-8",
+    )
+    sitemap.write_text(
+        sitemap.read_text(encoding="utf-8").replace("</urlset>", f"  <url><loc>https://porchlamp.org/first-pull-requests/{SID}/</loc></url>\n</urlset>"),
+        encoding="utf-8",
+    )
+    errors = errors_of(site, stats_path, as_of)
+    assert any(f"first-pull-requests/{SID}/index.html asks not to be indexed" in e for e in errors), errors
+    assert any(f"/first-pull-requests/{SID}/ is out of sitemap-pages.xml" in e for e in errors), errors
 
 
 @pytest.mark.parametrize("breaks, keys", [

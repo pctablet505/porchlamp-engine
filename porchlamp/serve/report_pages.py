@@ -604,13 +604,18 @@ def app_page(
     return page
 
 
-def _article_head(*, title: str, description: str, canonical: str) -> str:
+DEFAULT_ROBOTS = "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"
+NOINDEX_ROBOTS = "noindex, follow"
+
+
+def _article_head(*, title: str, description: str, canonical: str, noindex: bool = False) -> str:
     """The head tags of a page that a search or a link preview shows as an article: its author, canonical address,
     robots rule and link previews."""
+    robots = NOINDEX_ROBOTS if noindex else DEFAULT_ROBOTS
     return (
         '\n  <meta name="author" content="Rahul Kumar (pctablet505)">'
         f'\n  <link rel="canonical" href="{_a(canonical)}">'
-        '\n  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">'
+        f'\n  <meta name="robots" content="{robots}">'
         '\n  <meta property="og:type" content="article">'
         '\n  <meta property="og:locale" content="en_US">'
         '\n  <meta property="og:site_name" content="Porchlamp">'
@@ -909,14 +914,17 @@ def frozen_stylesheet(template: Path = APP_PAGE) -> str:
 def report_page(f: Facts, *, frozen: bool, exported_on: date) -> str:
     """The report's page, for ``web/prerender.mjs`` to draw the header, nav, footer and the view into: the app's page
     with the report's head (title, description, canonical address, link previews and structured data). The latest
-    (``frozen=False``) is the app's page at ``/black-holes/``, which the app takes over. The frozen copy loads no app
-    and one stylesheet of its own (:func:`frozen_stylesheet`)."""
+    (``frozen=False``) is the app's page at ``/black-holes/``, which the app takes over. The frozen copy asks search
+    engines not to index it (``noindex, follow`` so only ``/black-holes/`` competes in search while citations to
+    ``/black-holes/<snapshot_id>/`` stay reachable), loads no app and links one stylesheet of its own
+    (:func:`frozen_stylesheet`)."""
     latest, frozen_url, _ = report_urls(f)
     canonical = frozen_url if frozen else latest
     title = report_title(f, frozen=frozen)
     description = report_description(f)
     built = app_page(
-        title=title, description=description, head=_article_head(title=title, description=description, canonical=canonical),
+        title=title, description=description,
+        head=_article_head(title=title, description=description, canonical=canonical, noindex=frozen),
         stylesheets=(frozen_stylesheet_href(f),) if frozen else None, scripts=() if frozen else None,
     )
     return _with_ld(built, report_jsonld(f, canonical=canonical, exported_on=exported_on))
