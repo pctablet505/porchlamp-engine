@@ -64,8 +64,8 @@ flowchart TB
     P --> CV{"D-EVID-1: composite coverage C"}
     CV -- "C < 0.60" --> UN
     CV -- "0.60 ≤ C < 0.80" --> B["Ranked, tier capped at B"]
-    CV -- "0.80 ≤ C < 0.95" --> A["Ranked, tier capped at A"]
-    CV -- "C ≥ 0.95" --> U["Ranked, tier uncapped"]
+    CV -- "0.80 ≤ C < 0.90" --> A["Ranked, tier capped at A"]
+    CV -- "C ≥ 0.90" --> U["Ranked, tier uncapped"]
 ```
 
 The gate criteria, parameter curves, missingness rules and tier cut-offs are in [`METHODOLOGY-v2.md`](METHODOLOGY-v2.md).

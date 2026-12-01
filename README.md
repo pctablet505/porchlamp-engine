@@ -10,22 +10,21 @@ request, not by how many stars the project has.
 
 ## Stars don't review pull requests
 
-Measured on the 2026-10-12 snapshot of 11,000 projects:
+Measured on the 2026-11-10 snapshot of 11,000 projects:
 
-- **More than a third of active projects are black holes.** Of the 4,375
-  licensed, maintained software projects that received at least ten outside pull
-  requests in six months, 1,622 (37.1%) left most of them with no human reply,
-  review or merge for two weeks. Counting only pull requests opened by people,
-  not bots, gives 56.7%.
-- **More stars, more silence.** The black-hole share rises with popularity: 33%
-  of projects with 1k–10k stars, 41% at 10k–50k, and 48% at 50k or more.
-- **Stars barely predict the ranking.** Across the 3,321 ranked projects the
-  rank correlation between stars and the Porchlamp score is 0.12, and 7 of the
+- **More than 1 in 8 active projects are black holes.** Of the 4,396
+  licensed, maintained software projects with at least ten counted outside pull
+  requests in six months, 562 (12.8%) left most of them with no human reply,
+  review, merge or close within two weeks or since.
+- **More stars, more silence.** The black-hole share rises with popularity: 10%
+  of projects with 1k–10k stars, 16% at 10k–50k, and 16% at 50k or more.
+- **Stars barely predict the ranking.** Across the 4,044 ranked projects the
+  rank correlation between stars and the Porchlamp score is 0.06, and 10 of the
   100 most-starred projects make the top 100.
 
 ## Where the numbers come from
 
-We followed 212,390 pull requests from 110,605 outside contributors to 11,000
+We followed 1,726,942 pull requests from 268,211 outside contributors to 11,000
 projects over six months: who got an answer, how fast, how many reached a
 decision, whether first-time contributors came back, and how much other software
 depends on each project. Black holes, and projects that are archived,
@@ -45,8 +44,9 @@ code always produce the same ranking.
    - archived, a mirror or a fork;
    - unlicensed (no OSI-approved SPDX licence, including compound expressions);
    - stale (no commit by a person in 180 days);
-   - **black hole**: of at least 10 outside pull requests that are 14+ days old, more
-     than half got no substantive human response within 14 days;
+   - **black hole**: of at least 10 counted outside pull requests, with 95%
+     confidence more than half got no substantive human reply, review, merge or
+     close within 14 days or since;
    - no outside pull request decided in a year.
 2. **Parameters.** 18 parameters across five pillars, each scored 0-100 by a
    published curve or a within-ecosystem percentile:
@@ -61,7 +61,7 @@ code always produce the same ranking.
    - Coverage is the weighted share of parameters actually measured.
    - Below 60% the project is listed as unrated.
    - The score sets the tier: S+ ≥ 90, S ≥ 80, A ≥ 70, B ≥ 55, C ≥ 40, D below.
-   - Coverage caps it: under 80% coverage the tier can be at most B, and under 95%
+   - Coverage caps it: under 80% coverage the tier can be at most B, and under 90%
      at most A. Such a tier shows as "(capped)".
 4. **Matrix.**
    - Leverage (criticality, rigor, governance) and friction (responsiveness,
@@ -107,7 +107,7 @@ The pipeline, in order:
 | Build | `python -m porchlamp.snapshot build --data-dir data --out-dir SNAP --snapshot-id ID --as-of AS_OF` (AS_OF from the step above, never the wall clock) | score records plus a manifest with a Merkle root |
 | Store | `python -m porchlamp.snapshot store SNAP --db porchlamp.db` | the SQLite store the API reads |
 | Serve | `scripts/serve.py --db porchlamp.db` | the API under `/v1/porchlamp/` and the UI in `web/app/` |
-| Publish | `scripts/export_static.py --db porchlamp.db --stats STATS --out SITE`, then `scripts/verify_static_export.py --db porchlamp.db --stats STATS --site SITE`, with `PORCHLAMP_DATA_ROOT` set to the snapshot's raw data (the report needs the black-hole evidence) | the static site, checked request by request against the API; with `--stats`, also the report (`black-holes/`), its frozen copy, the ranked CSV and the methodology page, one page per ranked project (`projects/<owner>/<name>/`, lower case), `check/` (search any project) and the project sitemap, and ten landing pages (`rust/`, `python/`, `javascript/`, `go/`, `java/`, `c-cpp/`, `first-timers/`, `career/`, `senior-systems/`, `ai-assisted/`), and the home page's findings line, top 20 and JSON-LD, `llms.txt` and `feed.xml`, generated from the snapshot's data, every number checked |
+| Publish | `scripts/export_static.py --db porchlamp.db --stats STATS --out SITE`, then `scripts/verify_static_export.py --db porchlamp.db --stats STATS --site SITE`, with `PORCHLAMP_DATA_ROOT` set to the snapshot's raw data (the report needs the black-hole evidence) | the static site, checked request by request against the API; with `--stats`, also the reports (`first-pull-requests/` and `black-holes/`), their frozen copies, `lookup/`, the ranked CSV and the methodology page, one page per ranked project (`projects/<owner>/<name>/`, lower case), `check/` (redirect stub to `/`) and the project sitemap, landing pages (`rust/`, `python/`, `javascript/`, `go/`, `java/`, `c-cpp/`, `first-timers/`, `career/`, `senior-systems/`, `ai-assisted/`, `fastest-replies/`, and per-language sublists), and the home page's findings line, top 20 and JSON-LD, `llms.txt` and `feed.xml`, generated from the snapshot's data, every number checked |
 
 | Package | Role |
 |---|---|
