@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from porchlamp.searchops.plan import is_project
@@ -123,6 +123,66 @@ def queries_summary(rows: Sequence[Mapping[str, Any]], top: int = 20) -> dict[st
         "projectPagesWithImpressions": sum(1 for page in page_impressions if is_project(page)),
         "blackHoleQueries": sorted(query for query in impressions if BLACK_HOLE_RE.search(query)),
     }
+
+
+def totals_rows(answers: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Search Analytics answers by one dimension as flat rows, the dimension's value under ``key``."""
+    rows = []
+    for answer in answers:
+        for row in answer.get("rows") or []:
+            keys = list(row.get("keys") or []) + [None]
+            rows.append({
+                "key": keys[0],
+                "clicks": int(row.get("clicks") or 0),
+                "impressions": int(row.get("impressions") or 0),
+                "ctr": float(row.get("ctr") or 0),
+                "position": row.get("position"),
+            })
+    return rows
+
+
+def totals_summary(rows: Sequence[Mapping[str, Any]], dimension: str, top: int = 20) -> dict[str, Any]:
+    """Totals and the top values by impressions; by date, also the sums per ISO week (Monday to Sunday)."""
+    clicks_by_key: Counter[str] = Counter()
+    impressions_by_key: Counter[str] = Counter()
+    days_by_week: Counter[str] = Counter()
+    total_clicks = 0
+    total_impressions = 0
+    for row in rows:
+        clicks = int(row.get("clicks") or 0)
+        impressions = int(row.get("impressions") or 0)
+        total_clicks += clicks
+        total_impressions += impressions
+        key = row.get("key")
+        if key is None:
+            continue
+        key_text = str(key)
+        clicks_by_key[key_text] += clicks
+        impressions_by_key[key_text] += impressions
+    top_keys = sorted(impressions_by_key, key=lambda key_text: (-impressions_by_key[key_text], key_text))[:top]
+    summary: dict[str, Any] = {
+        "rows": len(rows),
+        "clicks": total_clicks,
+        "impressions": total_impressions,
+        "top": [
+            {"key": key_text, "impressions": impressions_by_key[key_text], "clicks": clicks_by_key[key_text]}
+            for key_text in top_keys
+        ],
+    }
+    if dimension == "date":
+        weeks: dict[str, dict[str, Any]] = {}
+        for day_text in sorted(impressions_by_key):
+            try:
+                year, week, _day = date.fromisoformat(day_text).isocalendar()
+            except ValueError:
+                continue
+            sums = weeks.setdefault(f"{year}-W{week:02d}", {"days": 0, "clicks": 0, "impressions": 0})
+            days_by_week[f"{year}-W{week:02d}"] += 1
+            sums["days"] = days_by_week[f"{year}-W{week:02d}"]
+            sums["clicks"] += clicks_by_key[day_text]
+            sums["impressions"] += impressions_by_key[day_text]
+        summary["weeks"] = [{"week": name, **sums} for name, sums in weeks.items()]
+    return summary
 
 
 def bing_date(value: Any) -> str | None:
