@@ -439,6 +439,8 @@ def test_totals_ask_for_one_dimension_so_anonymised_queries_stay_in(
         "type": "web", "rowLimit": 25_000, "startRow": 25_000,
     }
     assert "query" not in gsc.TOTAL_DIMENSIONS  # asked by query, Search Console leaves anonymised queries out
+    with pytest.raises(ValueError, match="unsupported totals dimension"):
+        gsc.totals_body(date(2026, 10, 14), date(2026, 10, 16), "query")
     plant_service_account(tmp_path, monkeypatch)
     assert cli.main(["gsc", "totals", "--date", DAY_ARG, "--days", "3", "--by", "page", "--dry-run"]) == 0
     assert "range 2026-10-14 to 2026-10-16: web search, totals by page (anonymised queries kept)" in capsys.readouterr().out
@@ -470,6 +472,58 @@ def test_totals_add_days_into_iso_weeks_and_rank_any_dimension() -> None:
     ]}]), "page")
     assert by_page["top"][0] == {"key": "https://porchlamp.org/projects/tencent/ncnn/", "impressions": 147, "clicks": 1}
     assert "weeks" not in by_page
+
+
+def test_totals_handle_empty_null_and_duplicate_rows_without_crashing() -> None:
+    assert totals_summary([], "date") == {"rows": 0, "clicks": 0, "impressions": 0, "top": [], "weeks": []}
+    assert totals_summary([], "page") == {"rows": 0, "clicks": 0, "impressions": 0, "top": []}
+
+    malformed_days = totals_rows([
+        {"rows": [{"keys": [], "clicks": 0, "impressions": 1}, {"keys": ["2026-11-01"], "clicks": None, "impressions": 5}]},
+    ])
+    day_summary = totals_summary(malformed_days, "date")
+    assert (day_summary["rows"], day_summary["clicks"], day_summary["impressions"]) == (2, 0, 6)
+    assert day_summary["weeks"] == [{"week": "2026-W44", "days": 1, "clicks": 0, "impressions": 5}]
+
+    dup_pages = totals_rows([
+        {"rows": [{"keys": ["https://porchlamp.org/"], "clicks": 1, "impressions": 10}]},
+        {"rows": [{"keys": ["https://porchlamp.org/"], "clicks": 2, "impressions": 20}]},
+    ])
+    dup_summary = totals_summary(dup_pages, "page")
+    assert dup_summary["top"] == [{"key": "https://porchlamp.org/", "impressions": 30, "clicks": 3}]
+
+
+def test_gsc_totals_writes_report_and_prints_summary_for_date_and_page(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, isolated_state: Path,
+        capsys: pytest.CaptureFixture[str], block_live_network: None) -> None:
+    plant_service_account(tmp_path, monkeypatch)
+    seen_bodies: list[dict[str, object]] = []
+
+    class FakeConsole:
+        def post(self, _url: str, body: dict[str, object], _label: str) -> dict[str, object]:
+            seen_bodies.append(dict(body))
+            if body["dimensions"] == ["date"]:
+                return {"rows": [
+                    {"keys": ["2026-10-15"], "clicks": 1, "impressions": 40, "ctr": 0.025, "position": 5.0},
+                    {"keys": ["2026-10-16"], "clicks": 0, "impressions": 1, "ctr": 0, "position": 8.0},
+                ]}
+            return {"rows": [{"keys": ["https://porchlamp.org/"], "clicks": 1, "impressions": 41}]}
+
+    monkeypatch.setattr(cli, "_console", lambda _info, _write, _http: FakeConsole())
+    assert cli.main(["gsc", "totals", "--date", DAY_ARG, "--days", "7", "--by", "date"]) == 0
+    date_out = capsys.readouterr().out
+    date_report = isolated_state / f"totals-date-{DAY_ARG}.json"
+    assert date_report.is_file()
+    assert json.loads(date_report.read_text(encoding="utf-8"))["summary"]["weeks"] == [
+        {"week": "2026-W42", "days": 2, "clicks": 1, "impressions": 41},
+    ]
+    assert "week 2026-W42 (2 days): 41 impressions, 1 click" in date_out
+
+    assert cli.main(["gsc", "totals", "--date", DAY_ARG, "--days", "7", "--by", "page"]) == 0
+    page_out = capsys.readouterr().out
+    assert (isolated_state / f"totals-page-{DAY_ARG}.json").is_file()
+    assert "page https://porchlamp.org/: 41 impressions, 1 click" in page_out
+    assert [b["dimensions"] for b in seen_bodies] == [["date"], ["page"]]
 
 
 def test_bing_stats_are_summed_per_query_and_dated_in_their_own_offset() -> None:

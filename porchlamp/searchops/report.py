@@ -133,31 +133,54 @@ def totals_rows(answers: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
             keys = list(row.get("keys") or []) + [None]
             rows.append({
                 "key": keys[0],
-                "clicks": row.get("clicks", 0), "impressions": row.get("impressions", 0),
-                "ctr": row.get("ctr", 0), "position": row.get("position"),
+                "clicks": int(row.get("clicks") or 0),
+                "impressions": int(row.get("impressions") or 0),
+                "ctr": float(row.get("ctr") or 0),
+                "position": row.get("position"),
             })
     return rows
 
 
 def totals_summary(rows: Sequence[Mapping[str, Any]], dimension: str, top: int = 20) -> dict[str, Any]:
     """Totals and the top values by impressions; by date, also the sums per ISO week (Monday to Sunday)."""
+    clicks_by_key: Counter[str] = Counter()
+    impressions_by_key: Counter[str] = Counter()
+    days_by_week: Counter[str] = Counter()
+    total_clicks = 0
+    total_impressions = 0
+    for row in rows:
+        clicks = int(row.get("clicks") or 0)
+        impressions = int(row.get("impressions") or 0)
+        total_clicks += clicks
+        total_impressions += impressions
+        key = row.get("key")
+        if key is None:
+            continue
+        key_text = str(key)
+        clicks_by_key[key_text] += clicks
+        impressions_by_key[key_text] += impressions
+    top_keys = sorted(impressions_by_key, key=lambda key_text: (-impressions_by_key[key_text], key_text))[:top]
     summary: dict[str, Any] = {
         "rows": len(rows),
-        "clicks": sum(row["clicks"] for row in rows),
-        "impressions": sum(row["impressions"] for row in rows),
+        "clicks": total_clicks,
+        "impressions": total_impressions,
         "top": [
-            {"key": row["key"], "impressions": row["impressions"], "clicks": row["clicks"]}
-            for row in sorted(rows, key=lambda row: (-row["impressions"], str(row["key"])))[:top]
+            {"key": key_text, "impressions": impressions_by_key[key_text], "clicks": clicks_by_key[key_text]}
+            for key_text in top_keys
         ],
     }
     if dimension == "date":
         weeks: dict[str, dict[str, Any]] = {}
-        for row in sorted(rows, key=lambda row: str(row["key"])):
-            year, week, _day = date.fromisoformat(str(row["key"])).isocalendar()
+        for day_text in sorted(impressions_by_key):
+            try:
+                year, week, _day = date.fromisoformat(day_text).isocalendar()
+            except ValueError:
+                continue
             sums = weeks.setdefault(f"{year}-W{week:02d}", {"days": 0, "clicks": 0, "impressions": 0})
-            sums["days"] += 1
-            sums["clicks"] += row["clicks"]
-            sums["impressions"] += row["impressions"]
+            days_by_week[f"{year}-W{week:02d}"] += 1
+            sums["days"] = days_by_week[f"{year}-W{week:02d}"]
+            sums["clicks"] += clicks_by_key[day_text]
+            sums["impressions"] += impressions_by_key[day_text]
         summary["weeks"] = [{"week": name, **sums} for name, sums in weeks.items()]
     return summary
 

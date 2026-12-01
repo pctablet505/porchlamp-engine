@@ -74,6 +74,8 @@ TOTAL_DIMENSIONS = ("date", "page", "country", "device")
 
 def totals_body(start: date, end: date, dimension: str, start_row: int = 0) -> dict[str, Any]:
     """One page of a Search Analytics query by one ``dimension``, whose rows keep the anonymised queries."""
+    if dimension not in TOTAL_DIMENSIONS:
+        raise ValueError(f"unsupported totals dimension {dimension!r}; choose from {', '.join(TOTAL_DIMENSIONS)}")
     return {
         "startDate": start.isoformat(),
         "endDate": end.isoformat(),
