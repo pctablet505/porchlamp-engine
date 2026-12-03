@@ -187,6 +187,9 @@ export function defaultState() {
     report: null,
     reportLoading: false,
     reportError: null,
+    hubs: null,
+    hubsLoaded: false,
+    hubsLoading: false,
 
     leaderboard: null, // the CURRENT page's LeaderboardResponse
     leaderboardLoading: false, // true only when there is NO data yet (skeleton)
@@ -1247,6 +1250,10 @@ export function reduce(state, action) {
       return { ...state, reportLoading: false, report: action.data, reportError: null };
     case "REPORT_ERROR":
       return { ...state, reportLoading: false, reportError: action.error };
+    case "HUBS_LOADING":
+      return { ...state, hubsLoading: true };
+    case "HUBS_DONE":
+      return { ...state, hubs: action.data || null, hubsLoaded: true, hubsLoading: false };
     case "MANIFEST_LOADING":
       return { ...state, manifestLoad: "loading" };
     case "MANIFEST_DONE":

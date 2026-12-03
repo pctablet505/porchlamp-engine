@@ -574,6 +574,41 @@ def test_shrinkage_circuit_breaker_blocks_poisoned_miniature_snapshot_until_over
     assert (target / "index.html").read_text(encoding="utf-8") == "tiny-poisoned-home"
 
 
+def test_stage_site_keep_previous_data_zero_prunes_heavy_dirs_but_preserves_cited_report_json_and_latest_ptr(tmp_path):
+    target = tmp_path / "site"
+    (target / "data" / "2026-11-05" / "repos").mkdir(parents=True)
+    (target / "data" / "2026-11-05" / "repos" / "00.json").write_text('{"huge":"shard"}', encoding="utf-8")
+    (target / "data" / "2026-11-05" / "leaderboard-balanced.json").write_text("heavy", encoding="utf-8")
+    (target / "data" / "2026-11-05" / "first-pull-requests.json").write_text('{"cited":true}', encoding="utf-8")
+    (target / "data" / "latest.json").write_text('{"snapshot_id":"2026-11-05"}', encoding="utf-8")
+    (target / "first-pull-requests" / "2026-11-05").mkdir(parents=True)
+    (target / "first-pull-requests" / "2026-11-05" / "index.html").write_text(
+        '<html><a href="/data/2026-11-05/first-pull-requests.json">data</a></html>',
+        encoding="utf-8",
+    )
+
+    exported = tmp_path / "exported"
+    (exported / "data" / "2026-11-10").mkdir(parents=True)
+    (exported / "data" / "2026-11-10" / "snapshot.json").write_text(
+        json.dumps({**SAMPLE_SNAPSHOT, "snapshot_id": "2026-11-10"}),
+        encoding="utf-8",
+    )
+    (exported / "data" / "latest.json").write_text('{"snapshot_id":"2026-11-10"}', encoding="utf-8")
+    (exported / "index.html").write_text("fresh-home", encoding="utf-8")
+
+    summary = pub_mod.stage_site(exported, target, "2026-11-10", keep_previous_data=0)
+    assert summary["kept_previous_data"] == []
+    assert not (target / "data" / "2026-11-05" / "repos").exists()
+    assert not (target / "data" / "2026-11-05" / "leaderboard-balanced.json").exists()
+    assert (target / "data" / "2026-11-05" / "first-pull-requests.json").read_text(encoding="utf-8") == '{"cited":true}'
+    assert json.loads((target / "data" / "latest.json").read_text(encoding="utf-8"))["snapshot_id"] == "2026-11-10"
+
+    # Without any carried first-pull-requests page citing 2026-11-05, keep_previous_data=0 removes data/2026-11-05/ completely.
+    (target / "first-pull-requests" / "2026-11-05" / "index.html").unlink()
+    pub_mod.stage_site(exported, target, "2026-11-10", keep_previous_data=0)
+    assert not (target / "data" / "2026-11-05").exists()
+
+
 def test_stage_site_audits_symlinks_and_hidden_files_and_run_cmd_scrubs_secrets(tmp_path, monkeypatch):
     exported = tmp_path / "exported"
     (exported / "data" / "2026-10-28").mkdir(parents=True)

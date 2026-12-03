@@ -97,6 +97,14 @@ export function projectRowForLens(found, persona) {
 export function renderMaintainerBadge(canonicalRow, baseUrl = "") {
   const spec = copy.maintainerBadgeSpec(canonicalRow);
   if (!spec) return "";
+  const shieldsMd = copy.shieldsBadgeMarkdown(canonicalRow, baseUrl);
+  const shieldsBlock = shieldsMd
+    ? `<div class="maintainer-badge-head shields-badge-head">` +
+      `<span class="identity-label">${escapeHtml(copy.SHIELDS_BADGE_HEADING)}</span>` +
+      `<button type="button" class="reproduce-copy" data-shields-copy="true">${escapeHtml(copy.SHIELDS_BADGE_COPY_LABEL)}</button>` +
+      `</div>` +
+      `<pre class="maintainer-badge-snippet" data-shields-markdown="true">${escapeHtml(shieldsMd)}</pre>`
+    : "";
   return (
     `<div class="maintainer-badge-box" data-maintainer-badge="${escapeHtml(spec.id)}">` +
     `<div class="maintainer-badge-head">` +
@@ -107,6 +115,7 @@ export function renderMaintainerBadge(canonicalRow, baseUrl = "") {
     `<img class="maintainer-badge-preview" src="${escapeHtml(`/${spec.file}`)}" alt="${escapeHtml(spec.alt)}" height="20">` +
     `<p class="maintainer-badge-note">${escapeHtml(copy.MAINTAINER_BADGE_NOTE)}</p>` +
     `<pre class="maintainer-badge-snippet" data-badge-markdown="true">${escapeHtml(copy.maintainerBadgeMarkdown(canonicalRow, baseUrl))}</pre>` +
+    shieldsBlock +
     `</div>`
   );
 }

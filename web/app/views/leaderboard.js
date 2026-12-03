@@ -671,6 +671,69 @@ export function pageDescription(state, homeDescription = null) {
   return route.view ? descriptionForState(state) : homeDescription;
 }
 
+/** Compact empirical summary and common-question block rendered inside curated hub list-heads from `hubs.json`. */
+export function renderHubFindings(state) {
+  if (state.query && state.query.trim()) return "";
+  const route = routeForState(state);
+  if (!route || !route.view || listKind(route) === "rankings") return "";
+  const fixed = route.fixed || {};
+  const defaultPersona = fixed.persona || "balanced";
+  const defaultSort = fixed.sort || "rank";
+  if (state.persona !== defaultPersona || (state.sort || "rank") !== defaultSort) return "";
+  const entry = state.hubs && state.hubs.hubs ? state.hubs.hubs[route.path] : null;
+  if (!entry) return "";
+  const hasSpeed = Boolean(entry.measured_reply && entry.median_reply_text);
+  const faqs = Array.isArray(entry.faq) ? entry.faq : [];
+  if (!hasSpeed && !faqs.length) return "";
+
+  let summaryHtml = "";
+  let leadersHtml = "";
+  if (hasSpeed) {
+    const isWholeEcosystem = listKind(route) === "ecosystem";
+    const ecosystem = fixed.eco ? copy.ecosystemName(fixed.eco) : "";
+    const speedTemplate = isWholeEcosystem ? copy.HUB_FINDINGS_ECOSYSTEM_SPEED : copy.HUB_FINDINGS_LIST_SPEED;
+    const speedHtml = fill(speedTemplate, {
+      ecosystem: escapeHtml(ecosystem),
+      measured_reply: hook("hub.measured_reply", entry.measured_reply_text),
+      median_reply: hook("hub.median_reply", entry.median_reply_text),
+      fast_share: hook("hub.fast_share", entry.fast_24h_share_text),
+    });
+    const silenceHtml =
+      entry.median_no_reply_text != null
+        ? ` ${fill(copy.HUB_FINDINGS_SILENCE, {
+            deadline_days: escapeHtml(String((state.hubs && state.hubs.deadline_days) || "14")),
+            median_no_reply: hook("hub.median_no_reply", entry.median_no_reply_text),
+          })}`
+        : "";
+    summaryHtml = `<p class="hub-findings-summary">${speedHtml}${silenceHtml}</p>`;
+    const linkRepo = (name, path, key) =>
+      path
+        ? `<a href="${escapeHtml(path)}" class="onboarding-link">${hook(key, name)}</a>`
+        : hook(key, name);
+    leadersHtml =
+      entry.top_repo && entry.fastest_repo
+        ? `<p class="hub-findings-leaders">${fill(copy.HUB_FINDINGS_LEADERS, {
+            top_repo: linkRepo(entry.top_repo, entry.top_repo_path, "hub.top_repo"),
+            top_reply: hook("hub.top_reply", entry.top_reply_text || ""),
+            fastest_repo: linkRepo(entry.fastest_repo, entry.fastest_repo_path, "hub.fastest_repo"),
+            fastest_reply: hook("hub.fastest_reply", entry.fastest_reply_text || ""),
+          })}</p>`
+        : "";
+  }
+  const faqHtml = faqs.length
+    ? `<div class="hub-faq-block"><h2 class="hub-faq-heading">${escapeHtml(copy.HUB_QA_HEADING)}</h2>` +
+      `<dl class="hub-faq">${faqs.map((item) => `<dt>${escapeHtml(item.q)}</dt><dd>${escapeHtml(item.a)}</dd>`).join("")}</dl></div>`
+    : "";
+
+  return (
+    `<section class="hub-findings" data-hub-findings="true" aria-label="${escapeHtml(copy.HUB_FINDINGS_LABEL)}">` +
+    summaryHtml +
+    leadersHtml +
+    faqHtml +
+    `</section>`
+  );
+}
+
 /**
  * The list's head as markup, inside the board's section: the visible heading, the intro paragraph, the fastest
  * lists' caveat and the links to an ecosystem's two other lists. Empty at any other address.
@@ -685,6 +748,7 @@ export function renderListHead(state) {
     (intro ? `<p class="list-intro" data-list-intro="true">${intro}</p>` : "") +
     (head.caveat ? `<p class="list-caveat" data-list-caveat="true">${head.caveat.html}</p>` : "") +
     (head.links && listKind(routeForState(state)) !== "rankings" ? head.links : "") +
+    renderHubFindings(state) +
     `</div>`
   );
 }

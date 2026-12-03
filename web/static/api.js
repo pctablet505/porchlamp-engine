@@ -351,6 +351,18 @@ export function fetchFirstPullRequests() {
   return answer("first-pull-requests.json", () => loadJson("first-pull-requests.json"));
 }
 
+/**
+ * Empirical per-hub summaries and FAQ entries (hubs.json; returns null if absent so older test fixtures still work).
+ */
+export async function fetchHubs() {
+  try {
+    return { ok: true, data: await loadJson("hubs.json") };
+  } catch (err) {
+    if (err instanceof DataFileError && err.status === 404) return { ok: true, data: null };
+    return answer("hubs.json", () => Promise.reject(err));
+  }
+}
+
 // ---------------------------------------------------------- /reproject
 /**
  * porchlamp.store.queries._sql_round(x, n) for the values a composite

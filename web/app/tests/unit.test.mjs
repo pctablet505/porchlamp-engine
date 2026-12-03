@@ -4799,6 +4799,9 @@ const LIST_COPY = [
   "NOT_RANKED_LIST_NAMES", "NOT_RANKED_LIST_PAGE_OF", "NOT_RANKED_LIST_REASONS", "NOT_RANKED_LIST_COUNT", "NOT_RANKED_LIST_TEST",
   "NOT_RANKED_LIST_ROW", "NOT_RANKED_LIST_ROW_BLACK_HOLE", "NOT_RANKED_LIST_PAGES_LABEL", "NOT_RANKED_LISTS_LABEL",
   "NOT_RANKED_LISTS_ITEM",
+  // empirical hub findings & Shields.io live JSON copy (HC-006 / Wave 1)
+  "HUB_FINDINGS_LABEL", "HUB_FINDINGS_ECOSYSTEM_SPEED", "HUB_FINDINGS_LIST_SPEED", "HUB_FINDINGS_SILENCE", "HUB_FINDINGS_LEADERS", "HUB_QA_HEADING",
+  "SHIELDS_BADGE_HEADING", "SHIELDS_BADGE_COPY_LABEL",
 ];
 /** copy.js's own strings that no view reads (its functions fill them): read from its source, as the verifier reads them. */
 const LIST_COPY_INTERNAL = ["UNRATED_COVERAGE_BELOW_FLOOR", "UNRATED_NO_RESPONSIVENESS"];
@@ -5779,5 +5782,84 @@ test("DEF-18: configure initial Balanced preset label & suspicion flag humanizat
   const cfgHtml = renderConfigureShell({ ...defaultState(), tab: "configure" });
   assert.match(cfgHtml, /data-weight-preset="balanced" aria-pressed="true"/);
   assert.match(cfgHtml, /data-weight-mode-label="true">Balanced<\/p>/);
+});
+
+test("HC-006 & Shields: curated hub findings, FAQ block, and Shields.io live endpoint badge render cleanly", () => {
+  const hubsDoc = {
+    snapshot_id: "2026-11-10",
+    deadline_days: "14",
+    hubs: {
+      "/rust/": {
+        id: "rust",
+        path: "/rust/",
+        kind: "ecosystem",
+        ranked: 474,
+        measured_reply: 412,
+        measured_reply_text: "412",
+        median_reply_text: "5.2 hours",
+        fast_24h_share_text: "79",
+        median_no_reply_text: "11",
+        top_repo: "rust-lang/cargo",
+        top_repo_path: "/projects/rust-lang/cargo/",
+        top_reply_text: "#1 · 4.1 hours median reply",
+        fastest_repo: "dtolnay/serde",
+        fastest_repo_path: "/projects/dtolnay/serde/",
+        fastest_reply_text: "1.2 hours median reply",
+        faq: [{ q: "How fast do Rust projects reply?", a: "Median reply is 5.2 hours." }],
+      },
+    },
+  };
+  const state = {
+    ...defaultState(),
+    tab: "ranked",
+    ecosystem: "crates",
+    pageSize: 50,
+    leaderboard: { rows: [], total: 474, page: 1, page_size: 50, lens: "balanced" },
+    hubs: hubsDoc,
+  };
+  const html = renderListHead(state);
+  assert.ok(html.includes('data-hub-findings="true"'));
+  assert.ok(html.includes('data-v="hub.median_reply">5.2 hours</span>'));
+  assert.ok(html.includes("Across <span data-v=\"hub.measured_reply\">412</span> measured Rust repositories"));
+  assert.ok(html.includes('href="/projects/rust-lang/cargo/"'));
+  assert.ok(html.includes('<dl class="hub-faq"><dt>How fast do Rust projects reply?</dt><dd>Median reply is 5.2 hours.</dd></dl>'));
+  assert.equal(renderListHead({ ...state, query: "serde" }).includes("data-hub-findings"), false, "drops findings under search");
+  assert.equal(renderListHead({ ...state, persona: "ai_assisted" }).includes("data-hub-findings"), false, "drops findings when persona changes");
+  assert.equal(renderListHead({ ...state, sort: "-coverage" }).includes("data-hub-findings"), false, "drops findings when sort changes");
+
+  const subHubState = {
+    ...defaultState(),
+    tab: "ranked",
+    ecosystem: "crates",
+    persona: "first_timer",
+    pageSize: 50,
+    hubs: {
+      ...hubsDoc,
+      hubs: {
+        "/rust/first-timers/": {
+          ...hubsDoc.hubs["/rust/"],
+          id: "rust-first-timers",
+          path: "/rust/first-timers/",
+          kind: "ecosystem-lens",
+        },
+      },
+    },
+  };
+  const subHtml = renderListHead(subHubState);
+  assert.ok(subHtml.includes("measured repositories on this list"), "sub-hub uses list-scoped copy, not whole ecosystem");
+
+  const frame = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "404.html"), "utf8");
+  const renderedHubPage = drawPage(
+    frame,
+    { path: "rust/index.html", view: "ranked", address: "/rust/" },
+    { snapshot: SNAPSHOT_DOC, report: REPORT_EXAMPLE, methodology: METHODOLOGY_DOC, leaderboard: listBoard(LIST_ROWS, { total: 474 }), hubs: hubsDoc }
+  );
+  assert.ok(renderedHubPage.includes('"@type":"FAQPage"'));
+  assert.ok(renderedHubPage.includes('data-hub-findings="true"'));
+
+  const md = copy.shieldsBadgeMarkdown(badgeRow(), SITE_BASE);
+  assert.match(md, /^\[!\[Porchlamp: .*\]\(https:\/\/img\.shields\.io\/endpoint\?url=https%3A%2F%2Fporchlamp\.org%2Fbadge%2Friverline%2Fhttpkit\.json\)\]\(https:\/\/porchlamp\.org\/projects\/riverline\/httpkit\/ "Porchlamp: .*"\)$/);
+  const drawerHtml = renderDrawer(stateWithRepoDetail(FLAT_RATED_DETAIL), { siteBaseUrl: SITE_BASE });
+  assert.ok(drawerHtml.includes('data-shields-copy="true"') && drawerHtml.includes('data-shields-markdown="true"'));
 });
 

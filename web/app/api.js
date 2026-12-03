@@ -188,6 +188,13 @@ export function fetchReport() {
 }
 
 /**
+ * Per-hub empirical summaries (hubs.json; written by the static export). The API serves none (`null`, graceful fallback).
+ */
+export function fetchHubs() {
+  return Promise.resolve({ ok: true, data: null });
+}
+
+/**
  * Screen D (Configure weights): `POST /v1/porchlamp/reproject` with a
  * five-pillar weight vector (`ReprojectRequest`) -> `ReprojectResponse`.
  * Shares `getJson`'s timeout/typed-error contract (U-15) via a small POST

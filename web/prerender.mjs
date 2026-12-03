@@ -128,6 +128,7 @@ function listState(page, data) {
     leaderboard: data.leaderboard,
     snapshot: data.snapshot,
     report: data.report,
+    hubs: data.hubs || null,
     methodology: data.methodology,
     notRanked: data.notRanked || null,
   };
@@ -158,6 +159,22 @@ function writeHead(html, title, description, what) {
     out = out.replace(pattern, () => tag(value));
   }
   return out;
+}
+
+/** `Schema.org` FAQPage JSON-LD matching a hub's visible questions and answers. */
+function faqJsonLd(faqs, url) {
+  const doc = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "@id": `${url}#faq`,
+    url,
+    mainEntity: faqs.map((item) => ({
+      "@type": "Question",
+      name: item.q,
+      acceptedAnswer: { "@type": "Answer", text: item.a },
+    })),
+  };
+  return `  <script type="application/ld+json">\n  ${JSON.stringify(doc).replace(/</g, "\\u003c")}\n  </script>\n`;
 }
 
 /** The link-preview tags of a list's page, so a shared link shows its own title and the site's card. */
@@ -235,7 +252,9 @@ export function drawPage(html, page, data) {
   if (page.view === "ranked" && page.address) {
     const state = listState(page, data);
     out = writeHead(out, titleForState(state), descriptionForState(state), page.path);
-    out = replaceOnce(out, "</head>", `${linkPreviewTags(titleForState(state), descriptionForState(state), page.address)}</head>`, page.path);
+    const hubEntry = !page.address.startsWith("/rankings/") && data.hubs && data.hubs.hubs ? data.hubs.hubs[page.address] : null;
+    const faq = hubEntry && Array.isArray(hubEntry.faq) && hubEntry.faq.length ? faqJsonLd(hubEntry.faq, `${copy.SITE_ADDRESS}${page.address}`) : "";
+    out = replaceOnce(out, "</head>", `${linkPreviewTags(titleForState(state), descriptionForState(state), page.address)}${faq}</head>`, page.path);
   }
   if (isNotRankedPage(page)) {
     // the whole list has no description of its own: the page keeps the one the export wrote
@@ -276,8 +295,10 @@ async function siteApi(site) {
 export async function loadData(site) {
   const api = await siteApi(site);
   // The ranked view's first page: the call the app makes at `/`, with the parameters of its default state.
-  const [snapshot, methodology, manifest, report, firstPullRequests, leaderboard] = await Promise.all([
-    api.fetchSnapshot(), api.fetchMethodology(), api.fetchManifest(), api.fetchReport(), api.fetchFirstPullRequests(),
+  const [snapshot, methodology, manifest, report, hubs, firstPullRequests, leaderboard] = await Promise.all([
+    api.fetchSnapshot(), api.fetchMethodology(), api.fetchManifest(), api.fetchReport(),
+    typeof api.fetchHubs === "function" ? api.fetchHubs() : Promise.resolve({ ok: true, data: null }),
+    api.fetchFirstPullRequests(),
     api.fetchLeaderboard(leaderboardParams(defaultState())),
   ]);
   for (const [what, answer] of [["snapshot", snapshot], ["methodology", methodology]]) {
@@ -287,6 +308,7 @@ export async function loadData(site) {
     snapshot: snapshot.data,
     methodology: methodology.data,
     report: report.ok ? report.data : null,
+    hubs: hubs && hubs.ok ? hubs.data : null,
     firstPullRequests: firstPullRequests.ok ? firstPullRequests.data : null,
     leaderboard: leaderboard.ok ? leaderboard.data : null,
     sourceDbSha256: manifest.ok && manifest.data ? manifest.data.source_db_sha256 || null : null,

@@ -400,20 +400,36 @@ def stage_site(
                     kept_frozen.append(f"{folder}/{child.name}")
 
         # 2. Preserve at most `keep_previous_data` newest prior data/<prev_id>/ directories.
+        # Even when pruning heavy old data dirs (`keep_previous_data=0`), keep the tiny
+        # `first-pull-requests.json` referenced by carried frozen `first-pull-requests/<old_id>/` pages.
         old_data = target_site / "data"
-        if old_data.is_dir() and not old_data.is_symlink() and keep_previous_data > 0:
+        if old_data.is_dir() and not old_data.is_symlink():
             prior_dirs = sorted(
                 (
                     p
                     for p in old_data.iterdir()
-                    if p.is_dir() and not p.is_symlink() and p.name != snapshot_id and not p.name.startswith(".")
+                    if p.is_dir()
+                    and not p.is_symlink()
+                    and SNAPSHOT_ID_RE.fullmatch(p.name)
+                    and p.name != snapshot_id
                 ),
                 key=lambda p: p.name,
             )
             (hold_dir / "data").mkdir(parents=True, exist_ok=True)
-            for child in prior_dirs[-keep_previous_data:]:
+            keep_full = prior_dirs[-keep_previous_data:] if keep_previous_data > 0 else []
+            keep_names = {p.name for p in keep_full}
+            for child in keep_full:
                 shutil.move(str(child), str(hold_dir / "data" / child.name))
                 kept_data.append(child.name)
+            for child in prior_dirs:
+                if child.name in keep_names:
+                    continue
+                fpr_data = child / "first-pull-requests.json"
+                has_fpr_page = (hold_dir / "first-pull-requests" / child.name / "index.html").is_file()
+                if has_fpr_page and fpr_data.is_file() and not fpr_data.is_symlink():
+                    dest_dir = hold_dir / "data" / child.name
+                    dest_dir.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(fpr_data), str(dest_dir / "first-pull-requests.json"))
 
         # 3. Clean non-preserved root entries from target_site.
         for entry in list(target_site.iterdir()):
@@ -505,6 +521,7 @@ def run_pipeline(
     quick_verify: bool = False,
     no_mutants: bool = False,
     allow_shrink: bool = False,
+    keep_previous_data: int = 1,
 ) -> dict[str, Any]:
     """Run derive -> build -> store -> stats -> export_static -> verify_static_export -> stage_site.
 
@@ -652,7 +669,7 @@ def run_pipeline(
         verify_cmd.append("--no-mutants")
     _run_cmd(verify_cmd, step="verify static export")
 
-    staged = stage_site(export_out, target_site, sid, allow_shrink=allow_shrink)
+    staged = stage_site(export_out, target_site, sid, keep_previous_data=keep_previous_data, allow_shrink=allow_shrink)
     _log(f"staged snapshot {sid} into {target_site}")
     return staged
 
@@ -675,6 +692,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--quick-verify", action="store_true", help="pass --quick to verify_static_export.py (tests)")
     parser.add_argument("--no-mutants", action="store_true", help="pass --no-mutants to verify_static_export.py (tests)")
     parser.add_argument("--allow-shrink", action="store_true", help="override corpus shrinkage guard intentionally")
+    parser.add_argument(
+        "--keep-previous-data",
+        type=int,
+        default=1,
+        help="number of prior full data/<snapshot_id>/ directories to retain on publish (0 prunes heavy duplicates while keeping cited report JSONs)",
+    )
     parser.add_argument("--status-out", type=Path, default=None, help="write JSON staging summary to this file")
     args = parser.parse_args(argv)
 
@@ -687,6 +710,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.stage_only.resolve(),
                 args.target_site.resolve(),
                 sid,
+                keep_previous_data=max(0, args.keep_previous_data),
                 allow_shrink=args.allow_shrink,
             )
         else:
@@ -705,6 +729,7 @@ def main(argv: list[str] | None = None) -> int:
                 quick_verify=args.quick_verify,
                 no_mutants=args.no_mutants,
                 allow_shrink=args.allow_shrink,
+                keep_previous_data=max(0, args.keep_previous_data),
             )
         if args.status_out is not None:
             args.status_out.parent.mkdir(parents=True, exist_ok=True)
