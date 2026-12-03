@@ -924,6 +924,48 @@ input.control::placeholder {
   color: var(--text-secondary);
 }
 
+.hub-findings {
+  margin: var(--space-sm) 0 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-card);
+  background: var(--bg-surface-elevated);
+}
+
+.hub-findings-summary,
+.hub-findings-leaders {
+  margin: 0 0 var(--space-xs);
+  font-size: var(--text-body-md);
+  line-height: 1.45;
+}
+
+.hub-faq-heading {
+  margin: var(--space-xs) 0;
+  font-size: var(--text-body-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.hub-faq {
+  margin: 0;
+  font-size: var(--text-body-md);
+  line-height: 1.45;
+}
+
+.hub-faq dt {
+  font-weight: 600;
+  margin-top: var(--space-xs);
+}
+
+.hub-faq dd {
+  margin: var(--space-2xs) 0 0;
+  color: var(--text-secondary);
+}
+
+.shields-badge-head {
+  margin-top: var(--space-sm);
+}
+
 .list-pages {
   margin: var(--space-sm) 0;
   font-size: var(--text-body-md);

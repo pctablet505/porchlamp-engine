@@ -1171,6 +1171,15 @@ export const COLUMN_FIRST_REPLY = "First reply (median)";
 export const COLUMN_NO_REPLY = "No reply in {deadline_days} days";
 /** A median's sample: the first-reply cell's title, and a second line of it on the fastest-reply lists. */
 export const REPLY_SAMPLE_TEXT = "{n} pull requests";
+/** Digit-free templates for curated hub empirical summaries (HC-006; filled from hubs.json). */
+export const HUB_FINDINGS_LABEL = "Empirical summary and common questions";
+export const HUB_FINDINGS_ECOSYSTEM_SPEED =
+  "Across {measured_reply} measured {ecosystem} repositories, the median first human reply takes {median_reply} and {fast_share}% respond within a day.";
+export const HUB_FINDINGS_LIST_SPEED =
+  "Across {measured_reply} measured repositories on this list, the median first human reply takes {median_reply} and {fast_share}% respond within a day.";
+export const HUB_FINDINGS_SILENCE = "Typical {deadline_days}-day unanswered share across measured repositories: {median_no_reply}%.";
+export const HUB_FINDINGS_LEADERS = "Top ranked: {top_repo} ({top_reply}); fastest measured reply: {fastest_repo} ({fastest_reply}).";
+export const HUB_QA_HEADING = "Common questions";
 
 // --- The not-ranked projects by reason, one list each at its own address (routes.js "notranked-*"; views/notranked.js)
 // No digit and no typed count in any of these: every number fills a slot. Keyed by the bare reason code a row carries.
@@ -1355,6 +1364,22 @@ export function maintainerBadgeMarkdown(row, baseUrl = "") {
   // routes.js's address starts at the site root; the base names that root.
   const target = `${base}${projectPath(row.owner, row.name).slice(1)}`;
   return `[![${spec.alt}](${base}${spec.file})](${target} "${spec.alt}")`;
+}
+
+export const SHIELDS_BADGE_HEADING = "Live Shields.io endpoint (updates every snapshot)";
+export const SHIELDS_BADGE_COPY_LABEL = "Copy live Markdown";
+
+/** Shields.io dynamic endpoint badge Markdown pointing at the repository's static ``/badge/<owner>/<name>.json``. */
+export function shieldsBadgeMarkdown(row, baseUrl = SITE_ADDRESS) {
+  const spec = maintainerBadgeSpec(row);
+  if (!spec) return "";
+  const root = baseUrl || SITE_ADDRESS;
+  const base = root.endsWith("/") ? root : `${root}/`;
+  const slug = projectPath(row.owner, row.name).slice("/projects/".length).replace(/\/$/, "");
+  const endpoint = `${base}badge/${slug}.json`;
+  const target = `${base}${projectPath(row.owner, row.name).slice(1)}`;
+  const img = `https://img.shields.io/endpoint?url=${encodeURIComponent(endpoint)}`;
+  return `[![${spec.alt}](${img})](${target} "${spec.alt}")`;
 }
 
 // --- The project view (views/project.js)

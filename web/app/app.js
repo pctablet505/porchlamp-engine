@@ -50,6 +50,7 @@ import {
   weightsEqual,
   notRankedTabCount,
   reasonListPage,
+  routeForState,
   searchDestination,
 } from "./state.js";
 import {
@@ -199,6 +200,7 @@ export function boot(win = window, doc = document) {
   let reprojectDebounce = null;
   let methodologyCopyTimer = null;
   let badgeCopyTimer = null;
+  let shieldsCopyTimer = null;
   let inFlightSignature = null; // guards against a stale response clobbering a newer one
   let reprojectInFlightSignature = null;
 
@@ -266,6 +268,7 @@ export function boot(win = window, doc = document) {
     // The ranked view's findings line and the methodology's Finding paragraph are filled from the report; a report
     // that failed to load (the dev API has none) is not asked for again on every visit.
     if ((tab === "ranked" || tab === "methodology") && !state.report && !state.reportLoading && !state.reportError) loadReport();
+    if (tab === "ranked" && !state.hubsLoaded && !state.hubsLoading && typeof api.fetchHubs === "function") loadHubs();
     if (tab === "report" && state.manifestLoad === "idle") loadManifest();
     if (tab === "compare") {
       if (!state.methodology && !state.methodologyLoading) loadMethodology();
@@ -696,11 +699,20 @@ export function boot(win = window, doc = document) {
         prerendered = null;
       } else {
         // Same state: keep the page until the page of rows, the snapshot and the report have each loaded or failed.
+        const activeRoute = routeForState(state);
+        const needsHubs = Boolean(
+          activeRoute &&
+            activeRoute.view === "ranked" &&
+            !activeRoute.path.includes("{page}") &&
+            typeof api.fetchHubs === "function" &&
+            !state.hubsLoaded
+        );
         const pending =
           (!state.leaderboard && !state.leaderboardError) ||
           (!state.snapshot && !state.snapshotError) ||
           (!state.report && !state.reportError) ||
-          (listNeedsMethodology(state) && !state.methodology && !state.methodologyError);
+          (listNeedsMethodology(state) && !state.methodology && !state.methodologyError) ||
+          needsHubs;
         if (pending) return;
         prerendered = null;
         if (adoptPrerenderedBoard(main, state, viewport)) {
@@ -1000,6 +1012,13 @@ export function boot(win = window, doc = document) {
     });
   }
 
+  function loadHubs() {
+    store.dispatch({ type: "HUBS_LOADING" });
+    return api.fetchHubs().then((result) => {
+      store.dispatch({ type: "HUBS_DONE", data: result.ok ? result.data : null });
+    });
+  }
+
   /** The published site's manifest, for the database digest the methodology and the report print; the API's server has none. */
   function loadManifest() {
     store.dispatch({ type: "MANIFEST_LOADING" });
@@ -1257,6 +1276,7 @@ export function boot(win = window, doc = document) {
       let restoreSummaryIndex = -1;
       if (focusWasInDrawer && doc.activeElement) {
         if (doc.activeElement.matches?.("[data-badge-copy]")) restoreSelector = "[data-badge-copy]";
+        else if (doc.activeElement.matches?.("[data-shields-copy]")) restoreSelector = "[data-shields-copy]";
         else if (doc.activeElement.matches?.("[data-drawer-page]")) restoreSelector = "[data-drawer-page]";
         else if (doc.activeElement.matches?.("[data-drawer-compare]")) restoreSelector = "[data-drawer-compare]";
         else if (doc.activeElement.matches?.(".drawer-github-link")) restoreSelector = ".drawer-github-link";
@@ -2103,20 +2123,30 @@ export function boot(win = window, doc = document) {
       loadEvidence(owner, name);
       return;
     }
-    const badgeCopyBtn = evt.target.closest("[data-badge-copy]");
+    const badgeCopyBtn = evt.target.closest("[data-badge-copy], [data-shields-copy]");
     if (badgeCopyBtn) {
-      const pre = drawerRoot.querySelector("[data-badge-markdown]");
+      const isShields = badgeCopyBtn.hasAttribute("data-shields-copy");
+      const pre = drawerRoot.querySelector(isShields ? "[data-shields-markdown]" : "[data-badge-markdown]");
+      const idleLabel = isShields ? copy.SHIELDS_BADGE_COPY_LABEL : copy.MAINTAINER_BADGE_COPY_LABEL;
       if (pre && win.navigator.clipboard) {
         win.navigator.clipboard
           .writeText(pre.textContent)
           .then(() => {
             badgeCopyBtn.textContent = copy.MAINTAINER_BADGE_COPIED_LABEL;
             announce(copy.MAINTAINER_BADGE_COPIED_LABEL);
-            clearTimeout(badgeCopyTimer);
-            badgeCopyTimer = win.setTimeout(() => {
-              badgeCopyBtn.textContent = copy.MAINTAINER_BADGE_COPY_LABEL;
-              badgeCopyTimer = null;
-            }, 1200);
+            if (isShields) {
+              clearTimeout(shieldsCopyTimer);
+              shieldsCopyTimer = win.setTimeout(() => {
+                badgeCopyBtn.textContent = idleLabel;
+                shieldsCopyTimer = null;
+              }, 1200);
+            } else {
+              clearTimeout(badgeCopyTimer);
+              badgeCopyTimer = win.setTimeout(() => {
+                badgeCopyBtn.textContent = idleLabel;
+                badgeCopyTimer = null;
+              }, 1200);
+            }
           })
           .catch(() => {
             // Clipboard refused (permission or an insecure origin): the snippet stays

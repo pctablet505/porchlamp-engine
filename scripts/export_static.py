@@ -782,6 +782,34 @@ def _sitemap_pages(out: Path, snapshot_id: str, published: str, listed: list[str
     return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls + "</urlset>\n"
 
 
+def _write_badges(out: Path, details: dict[tuple[str, str], dict], boards: dict[str, dict], methodology: dict) -> dict[str, int]:
+    """Static Shields.io Endpoint v1 JSON files under ``badge/<owner>/<name>.json`` for tracked repositories."""
+    from porchlamp.serve import hub_pages
+
+    min_n = next(p["min_n"] for p in methodology["parameters"] if p["input_id"] == "ttfhr_hours")
+    ranked = {(r["owner"], r["name"]): r for r in boards["balanced"]["rows"]}
+    seen: set[str] = set()
+    written = 0
+    total_bytes = 0
+    # Write ranked repositories first so any hypothetical lowercase collision never hides a ranked badge.
+    ordered_keys = sorted(details, key=lambda key: (0 if key in ranked else 1, key[0].lower(), key[1].lower()))
+    for key in ordered_keys:
+        rel = hub_pages.badge_path(*key)
+        if rel in seen:
+            continue
+        seen.add(rel)
+        total_bytes += _dump(out / rel, hub_pages.badge_payload(details[key], ranked.get(key), min_n=min_n))
+        written += 1
+    return {"files": written, "bytes": total_bytes}
+
+
+def _write_data_latest(out: Path, snapshot_id: str, snapshot: dict, manifest: dict) -> None:
+    """Stable ``/data/latest.json`` pointer mapping clients to the active snapshot directory."""
+    from porchlamp.serve import hub_pages
+
+    _dump(out / "data" / "latest.json", hub_pages.latest_pointer(snapshot, manifest))
+
+
 def export(
     db: Path, out: Path, stats_path: Optional[Path] = None, *,
     snapshot_dir: Optional[Path] = None, data_dir: Optional[Path] = None, previous_site: Optional[Path] = None,
@@ -859,6 +887,9 @@ def export(
             _add_project_extras(buckets, boards, methodology)
             facts = _report_facts(conn, snapshot, methodology, stats, boards, details)
             sizes["report.json"] = _dump(data / "report.json", _report_json(facts))
+        from porchlamp.serve import hub_pages
+
+        sizes["hubs.json"] = _dump(data / "hubs.json", hub_pages.build_hubs(app_routes(), boards, methodology, facts))
         first_prs_record = None
         if first_pull_requests is not None:
             from porchlamp.serve import first_pull_requests_page as fpr_page, report_pages
@@ -873,6 +904,8 @@ def export(
         sizes["reproject.json"] = _dump(data / "reproject.json", _export_reproject(conn, snapshot_id, details))
         conn.close()
 
+    badge_summary = _write_badges(out, details, boards, methodology)
+    sizes[f"badge/ ({badge_summary['files']} files)"] = badge_summary["bytes"]
     manifest = {
         "snapshot_id": snapshot_id,
         "as_of": snapshot["as_of"],
@@ -886,6 +919,7 @@ def export(
         "bytes": sizes,
     }
     _dump(data / "manifest.json", manifest)
+    _write_data_latest(out, snapshot_id, snapshot, manifest)
     published = date.fromisoformat(manifest["exported_at"][:10])
     _copy_web(out)
     pages = [{"path": "index.html", "view": "ranked"}, {"path": "404.html", "view": "notfound"}]

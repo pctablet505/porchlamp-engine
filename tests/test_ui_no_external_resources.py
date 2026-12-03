@@ -33,7 +33,7 @@ ALLOWED_URL_SUBSTRINGS: tuple[str, ...] = ("https://github.com/",)
 #: where a project's page is): text a reader reads, never a request.
 PER_FILE_ALLOWED: dict[str, tuple[str, ...]] = {
     "livecheck.js": ("https://api.github.com",),
-    "copy.js": ("https://porchlamp.org",),
+    "copy.js": ("https://porchlamp.org", "https://img.shields.io"),
 }
 #: The GitHub API origin as an address (scheme-relative too), not as prose.
 GITHUB_API_ADDRESS_RE = re.compile(r"(https?:)?//api\.github\.com", re.IGNORECASE)
@@ -50,15 +50,33 @@ LINK_PREVIEW_META_RE = re.compile(
 #: A page's own Content-Security-Policy names the origins requests are RESTRICTED
 #: to; the tag itself makes no request.
 CSP_META_RE = re.compile(r"""<meta\s+http-equiv="Content-Security-Policy"\s+content="[^"]*">""")
+#: Copyable plain-text Shields.io badge Markdown in rendered project drawers (`[^<]*` ensures zero HTML/script tags).
+SHIELDS_SNIPPET_PRE_RE = re.compile(
+    r'<pre class="maintainer-badge-snippet" data-shields-markdown="true">[^<]*</pre>'
+)
+SHIELDS_SNIPPET_ALLOWED_PREFIXES = (
+    "https://img.shields.io/endpoint?url=https%3A%2F%2Fporchlamp.org%2Fbadge%2F",
+    "https://porchlamp.org/",
+    "https://github.com/",
+)
 
 
 def served_files() -> list[Path]:
     return [p for p in WEB_APP.rglob("*") if p.is_file() and p.suffix in SERVED_EXTENSIONS]
 
 
+def _strip_safe_shields_snippet(match: re.Match[str]) -> str:
+    block = match.group(0)
+    urls = [m.group(0) for m in EXTERNAL_URL_RE.finditer(block)]
+    if urls and all(any(url.startswith(prefix) for prefix in SHIELDS_SNIPPET_ALLOWED_PREFIXES) for url in urls):
+        return ""
+    return block
+
+
 def scannable_text(text: str) -> str:
-    """The text a browser could turn into a request: link-preview <meta>, canonical <link> and CSP <meta> tags removed."""
-    return CSP_META_RE.sub("", LINK_PREVIEW_META_RE.sub("", text))
+    """The text a browser could turn into a request: inert preview tags, CSP, and verified copy-only Shields snippets removed."""
+    cleaned = CSP_META_RE.sub("", LINK_PREVIEW_META_RE.sub("", text))
+    return SHIELDS_SNIPPET_PRE_RE.sub(_strip_safe_shields_snippet, cleaned)
 
 
 def url_allowed(url: str, relative_path: str) -> bool:
@@ -141,8 +159,17 @@ def test_link_preview_exemption_covers_only_preview_meta_tags() -> None:
         f'<link rel="preload" href="{url}">',
         f'<link rel="stylesheet" href="{url}">',
         f'const u = "{url}";',
+        '<img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fporchlamp.org%2Fbadge%2Fa%2Fb.json">',
+        '<pre class="maintainer-badge-snippet" data-shields-markdown="true">https://evil.example/x</pre>',
+        '<pre class="maintainer-badge-snippet" data-shields-markdown="true"><script src="https://evil.example/x.js"></script></pre>',
     ):
         assert EXTERNAL_URL_RE.search(scannable_text(still_flagged)), still_flagged
+    safe_shields = (
+        '<pre class="maintainer-badge-snippet" data-shields-markdown="true">'
+        '[![Porchlamp](https://img.shields.io/endpoint?url=https%3A%2F%2Fporchlamp.org%2Fbadge%2Fa%2Fb.json)]'
+        '(https://porchlamp.org/projects/a/b/ "Porchlamp")</pre>'
+    )
+    assert not EXTERNAL_URL_RE.search(scannable_text(safe_shields))
 
 
 def test_per_file_allowance_is_one_exact_origin_in_one_file() -> None:

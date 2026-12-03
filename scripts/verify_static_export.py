@@ -2566,6 +2566,9 @@ def _redraw(db: Path, site: Path, snapshot: dict, methodology: dict, report: Opt
         for pattern in ("leaderboard-*.json", "not-ranked-*.json"):
             for board in (site / "data" / sid).glob(pattern):
                 shutil.copyfile(board, data / board.name)
+        hubs_file = site / "data" / sid / "hubs.json"
+        if hubs_file.is_file():
+            shutil.copyfile(hubs_file, data / "hubs.json")
         (root / "api.js").write_bytes(export_static.STATIC_API.read_bytes())
         (root / "data-version.js").write_text(export_static.data_version_js(sid), encoding="utf-8")
         for job in jobs:
@@ -2681,10 +2684,107 @@ def verify_lists(db: Path, site: Path, *, report: Optional[dict], log=print) -> 
     found = {"/" + "".join(f"{part}/" for part in path.parent.relative_to(site).parts) for path in drawn}
     ledger.equal("list pages at no address of the route table", sorted(found - given - {"/"}), [])
     _redraw(db, site, snapshot, methodology, report, jobs, pages, ledger)
+    _verify_hub_extras(db, site, sid, routes, pages, methodology, report, min_n, ledger)
     log(f"verify: list views: {len(pages)} pages; hooks per view {dict(sorted(hook_counts.items()))}; "
         f"re-drawn from the API's answers; checked {ledger.checked} values")
     _log_mismatches(log, "LIST", ledger.errors)
     return {"pages": len(pages), "hooks": hook_counts, "addresses": sorted(given), "errors": ledger.errors}
+
+
+def _verify_hub_extras(
+    db: Path,
+    site: Path,
+    sid: str,
+    routes: list[dict],
+    pages: dict[str, str],
+    methodology: dict,
+    report: Optional[dict],
+    min_n: int,
+    ledger: "_Ledger",
+) -> None:
+    """Verify ``hubs.json``, ``hub.*`` hooks, ``FAQPage`` JSON-LD, ``/data/latest.json``, and ``badge/<owner>/<name>.json``."""
+    from porchlamp.serve import hub_pages, report_pages
+
+    hubs_path = site / "data" / sid / "hubs.json"
+    if hubs_path.is_file():
+        hubs_doc = json.loads(hubs_path.read_text(encoding="utf-8"))
+        boards = {
+            lens: json.loads((site / "data" / sid / f"leaderboard-{lens}.json").read_text(encoding="utf-8"))
+            for lens in ("balanced", "first_timer", "career_capital", "senior_systems", "ai_assisted")
+            if (site / "data" / sid / f"leaderboard-{lens}.json").is_file()
+        }
+        expected_hubs = hub_pages.build_hubs(routes, boards, methodology, report_facts=report)["hubs"]
+        got_hubs = hubs_doc.get("hubs") or {}
+        ledger.equal("hubs.json covers every curated hub", sorted(got_hubs), sorted(expected_hubs))
+        fields = [
+            "ranked", "measured_reply", "median_reply_text", "fast_24h_share_text",
+            "median_no_reply_text", "top_repo", "fastest_repo", "faq",
+        ]
+        if report is not None:
+            fields.extend(["judged_text", "black_holes_text", "black_hole_share_text"])
+        for address, want in expected_hubs.items():
+            got = got_hubs.get(address) or {}
+            for field in fields:
+                ledger.equal(f"hubs.json {address} {field}", got.get(field), want.get(field))
+            html_text = pages.get(address)
+            if not html_text:
+                continue
+            view = _home_view(html_text) or ""
+            if want.get("measured_reply") and want.get("median_reply_text"):
+                hub_hooks = [(i, v) for i, v in read_page(view).hooks if i.startswith("hub.")]
+                expected_hooks = {
+                    "hub.measured_reply": want["measured_reply_text"],
+                    "hub.median_reply": want["median_reply_text"],
+                    "hub.fast_share": want["fast_24h_share_text"],
+                }
+                if want.get("median_no_reply_text") is not None:
+                    expected_hooks["hub.median_no_reply"] = want["median_no_reply_text"]
+                if want.get("top_repo") and want.get("fastest_repo"):
+                    expected_hooks.update({
+                        "hub.top_repo": want["top_repo"],
+                        "hub.top_reply": want["top_reply_text"] or "",
+                        "hub.fastest_repo": want["fastest_repo"],
+                        "hub.fastest_reply": want["fastest_reply_text"] or "",
+                    })
+                _compare_hooks(ledger, f"{address} hub", hub_hooks, expected_hooks)
+            want_faq = want.get("faq") or []
+            if want_faq:
+                lds = [json.loads(m) for m in re.findall(r'<script type="application/ld\+json">\s*(.*?)\s*</script>', html_text, re.S)]
+                faq_lds = [d for d in lds if d.get("@type") == "FAQPage"]
+                ledger.equal(f"{address} has one FAQPage JSON-LD", len(faq_lds), 1)
+                if faq_lds:
+                    ledger.equal(
+                        f"{address} FAQPage JSON-LD matches expected hubs",
+                        faq_lds[0],
+                        hub_pages.faq_jsonld(want_faq, f"{report_pages.SITE}{address}"),
+                    )
+                faq_dts = [html.unescape(m) for m in re.findall(r"<dt>(.*?)</dt>", view, re.S)]
+                faq_dds = [html.unescape(m) for m in re.findall(r"<dd>(.*?)</dd>", view, re.S)]
+                ledger.equal(f"{address} visible FAQ questions match", faq_dts, [item["q"] for item in want_faq])
+                ledger.equal(f"{address} visible FAQ answers match", faq_dds, [item["a"] for item in want_faq])
+
+    latest_ptr = site / "data" / "latest.json"
+    if latest_ptr.is_file():
+        ptr = json.loads(latest_ptr.read_text(encoding="utf-8"))
+        ledger.equal("data/latest.json names current snapshot", ptr.get("snapshot_id"), sid)
+        for key in ("snapshot", "methodology", "hubs"):
+            rel = (ptr.get("paths") or {}).get(key, "").lstrip("/")
+            ledger.equal(f"data/latest.json points to existing {key}", bool(rel) and (site / rel).is_file(), True)
+        if report is not None:
+            rel_rep = (ptr.get("paths") or {}).get("report", "").lstrip("/")
+            ledger.equal("data/latest.json points to existing report", bool(rel_rep) and (site / rel_rep).is_file(), True)
+
+    bal_file = site / "data" / sid / "leaderboard-balanced.json"
+    if (site / "badge").is_dir() and bal_file.is_file():
+        bal_rows = json.loads(bal_file.read_text(encoding="utf-8")).get("rows") or []
+        if bal_rows:
+            sample = bal_rows[0]
+            bfile = site / hub_pages.badge_path(sample["owner"], sample["name"])
+            ledger.equal(f"top repo badge {bfile.relative_to(site)} exists", bfile.is_file(), True)
+            if bfile.is_file():
+                bdata = json.loads(bfile.read_text(encoding="utf-8"))
+                ledger.equal("badge schemaVersion", bdata.get("schemaVersion"), 1)
+                ledger.equal("badge label", bdata.get("label"), hub_pages.BADGE_LABEL)
 
 
 def not_ranked_projects(db: Path, sid: str) -> list[dict]:
