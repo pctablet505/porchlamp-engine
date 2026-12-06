@@ -57,15 +57,25 @@ function renderReplySection(result, key, replyEntry, nowMs) {
       `<p class="live-check-note">${escapeHtml(copy.liveReplyNoteText(selected.length, available))}</p>`;
   } else if (replyEntry.status === "loading") {
     inner = `<p class="live-check-status" role="status">${escapeHtml(copy.LIVE_REPLY_LOADING_TEXT)}</p>`;
-  } else if (replyEntry.outcome && replyEntry.outcome.ok) {
+  } else if (replyEntry.outcome && replyEntry.outcome.ok && replyEntry.outcome.result && typeof replyEntry.outcome.result === "object") {
     const r = replyEntry.outcome.result;
-    const hasMedian = typeof r.medianReplyHours === "number" && Number.isFinite(r.medianReplyHours) && r.medianReplyHours >= 0;
+    const safeInt = (v) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
+    const sampled = safeInt(r.sampled);
+    const availableCount = Math.max(safeInt(r.available), sampled);
+    const requests = safeInt(r.requests);
+    const failedCount = safeInt(r.failedCount);
+    const partial = r.partial === true;
+    const hasMedian =
+      typeof r.medianReplyHours === "number" &&
+      Number.isFinite(r.medianReplyHours) &&
+      r.medianReplyHours >= 0 &&
+      r.medianReplyHours < 1e12;
     const medianText = hasMedian ? replyTimeShort(r.medianReplyHours) : copy.LIVE_REPLY_NO_REPLIES;
-    const eligible = Number.isInteger(r.noReply14dEligible) && r.noReply14dEligible > 0 ? r.noReply14dEligible : 0;
-    const count14d = Number.isInteger(r.noReply14dCount) && r.noReply14dCount >= 0 ? Math.min(r.noReply14dCount, eligible) : 0;
+    const eligible = safeInt(r.noReply14dEligible);
+    const count14d = Math.min(safeInt(r.noReply14dCount), eligible);
     const pct = eligible > 0 ? percentWhole(count14d / eligible) : "";
     const facts = [
-      [copy.LIVE_REPLY_FACT_LABELS.sampled, copy.liveReplySampledValue(r.sampled, r.available, r.partial)],
+      [copy.LIVE_REPLY_FACT_LABELS.sampled, copy.liveReplySampledValue(sampled, availableCount, partial, failedCount)],
       [copy.LIVE_REPLY_FACT_LABELS.median, medianText],
       [copy.LIVE_REPLY_FACT_LABELS.noReply14d, copy.liveReplyNoReply14dValue(count14d, eligible, pct)],
       [copy.LIVE_REPLY_FACT_LABELS.status, copy.liveReplyStatusValue(r)],
@@ -76,10 +86,10 @@ function renderReplySection(result, key, replyEntry, nowMs) {
       `<div class="live-reply-result" data-live-reply-result="true">` +
       `<p class="live-check-disclaimer">${escapeHtml(copy.LIVE_REPLY_DISCLAIMER)}</p>` +
       `<dl class="live-facts">${facts}</dl>` +
-      `<p class="live-check-foot">${escapeHtml(copy.liveReplyFootText(r.checkedAt, r.requests, r.partial))}</p>` +
+      `<p class="live-check-foot">${escapeHtml(copy.liveReplyFootText(r.checkedAt, requests, partial, failedCount))}</p>` +
       `</div>`;
   } else {
-    const error = replyEntry.outcome ? replyEntry.outcome.error : null;
+    const error = replyEntry.outcome && !replyEntry.outcome.ok ? replyEntry.outcome.error : { kind: "http" };
     const retry =
       error && FINAL_ERRORS.has(error.kind)
         ? ""
@@ -161,7 +171,7 @@ export function renderNotInSnapshot(state, repoKey, { nowMs = Date.now() } = {})
     const canonicalSlug = fullName ? parseRepoSlug(fullName) : null;
     const canonicalKey = canonicalSlug ? `${canonicalSlug.owner}/${canonicalSlug.name}` : "";
     const replyEntry =
-      (state.liveReplyByKey && (state.liveReplyByKey[key] || (canonicalKey && state.liveReplyByKey[canonicalKey]))) || undefined;
+      (state.liveReplyByKey && ((canonicalKey && state.liveReplyByKey[canonicalKey]) || state.liveReplyByKey[key])) || undefined;
     body = renderResult(entry.outcome.result, key, replyEntry, nowMs);
   } else body = renderError(entry.outcome ? entry.outcome.error : null, key, nowMs);
   return (

@@ -1448,7 +1448,7 @@ input.control::placeholder {
 
 .live-reply-title {
   margin: 0;
-  font-size: var(--text-h3, var(--text-body-lg, 1rem));
+  font-size: var(--text-body-lg);
   font-weight: 600;
   color: var(--text-primary);
 }

@@ -9,7 +9,7 @@
 // the rule constants below mirror the engine's, each named next to its Python source; tests/test_lookup_port.py fails if one
 // drifts, and web/app/tests/cases/comment_kinds.json pins `commentKind` for both sides. It cannot see what takes a whole
 // project's record: who holds access without GitHub saying so, and which replies follow an automated template. The page
-// says so. Every function except `runLookup` is pure.
+// says so. Every function except `runLookup` and `runLiveReplySample` is pure.
 
 import { EXTERNAL_ASSOCIATIONS, GITHUB_ADDRESS_RE, LIVE_API_BASE, OWNER_RE, githubGet, isBotActor, parseRepoSlug } from "./livecheck.js";
 
@@ -244,16 +244,16 @@ export async function runLookup(text, { fetchImpl, now = new Date(), curve = nul
  */
 export function selectOutsidePulls(recentPulls, limit = LIVE_REPLY_SAMPLE_LIMIT) {
   const list = Array.isArray(recentPulls) ? recentPulls : [];
-  const cap = Number.isInteger(limit) && limit > 0 ? limit : 0;
+  const cap = Number.isSafeInteger(limit) && limit > 0 ? limit : 0;
   const seen = new Set();
   const eligible = [];
   for (const pr of list) {
     if (!pr || typeof pr !== "object") continue;
-    if (!Number.isInteger(pr.number) || pr.number <= 0 || seen.has(pr.number)) continue;
+    if (!Number.isSafeInteger(pr.number) || pr.number <= 0 || seen.has(pr.number)) continue;
     if (pr.draft === true) continue;
     if (!OUTSIDE.has(String(pr.association || "").toUpperCase())) continue;
     const login = typeof pr.login === "string" ? pr.login.trim() : "";
-    if (!login || isBotActor({ type: pr.type, login })) continue;
+    if (!login || login.toLowerCase() === "ghost" || isBotActor({ type: pr.type, login })) continue;
     if (when(pr.createdAt) === null) continue;
     seen.add(pr.number);
     eligible.push(pr);
@@ -264,10 +264,22 @@ export function selectOutsidePulls(recentPulls, limit = LIVE_REPLY_SAMPLE_LIMIT)
 /**
  * Evaluate one outside PR from a repository's live sample against its GitHub timeline.
  * Reuses `readPullRequest` (D-IN-2 reply rule) and applies the engine's 14-day denominator
- * exclusion for PRs withdrawn by their own author before the deadline with no reply.
+ * exclusion for PRs withdrawn by their own author before the deadline with no prior reply
+ * (`porchlamp.core.gates.is_withdrawn_before_response`).
  */
 export function evaluateSampledPull(pull, events, nowMs) {
+  const created = when(pull && pull.createdAt);
+  if (created === null) {
+    return {
+      number: pull && pull.number,
+      status: "silent",
+      answerHours: null,
+      eligible14d: false,
+      noReply14d: false,
+    };
+  }
   const list = Array.isArray(events) ? events : [];
+  const authorLower = String((pull && pull.login) || "").toLowerCase();
   const asItem = {
     number: pull.number,
     state: pull.state === "closed" ? "closed" : "open",
@@ -278,23 +290,35 @@ export function evaluateSampledPull(pull, events, nowMs) {
     pull_request: { merged_at: pull.mergedAt || null },
   };
   const read = readPullRequest(asItem, list, nowMs);
-  const created = when(pull.createdAt);
   let ready = null;
+  let closedByAuthor = false;
   for (const ev of list) {
-    if (!ev || typeof ev !== "object" || ev.event !== "ready_for_review") continue;
+    if (!ev || typeof ev !== "object") continue;
     const at = when(ev.created_at || ev.submitted_at);
-    if (at !== null) ready = ready === null ? at : Math.max(ready, at);
+    if (at === null) continue;
+    if (ev.event === "ready_for_review") {
+      ready = ready === null ? at : Math.max(ready, at);
+    } else if (ev.event === "closed") {
+      const actorLogin = String(((ev.actor || {}).login) || "").toLowerCase();
+      closedByAuthor = Boolean(authorLower) && actorLogin === authorLower;
+    }
   }
-  const clock = created === null ? null : (ready === null ? created : Math.max(created, ready));
+  const clock = ready === null ? created : Math.max(created, ready);
   const closedMs = when(pull.closedAt);
+  const mergedMs = when(pull.mergedAt);
   const deadlineMs = LIVE_REPLY_DEADLINE_DAYS * DAY_MS;
-  const withdrawnEarly =
-    read.status === "left" && clock !== null && closedMs !== null && closedMs <= clock + deadlineMs;
-  const eligible14d = clock !== null && !withdrawnEarly && nowMs - clock >= deadlineMs;
   const answerHours =
     typeof read.answerHours === "number" && Number.isFinite(read.answerHours) && read.answerHours >= 0
       ? read.answerHours
       : null;
+  const firstMs = answerHours !== null ? clock + answerHours * HOUR_MS : null;
+  const withdrawnEarly =
+    closedByAuthor &&
+    mergedMs === null &&
+    closedMs !== null &&
+    closedMs <= clock + deadlineMs &&
+    (firstMs === null || firstMs > closedMs);
+  const eligible14d = !withdrawnEarly && nowMs - clock >= deadlineMs;
   const noReply14d = eligible14d && (answerHours === null || answerHours > LIVE_REPLY_DEADLINE_DAYS * 24);
   return {
     number: pull.number,
@@ -306,7 +330,10 @@ export function evaluateSampledPull(pull, events, nowMs) {
 }
 
 /** Aggregate evaluated outside PR rows into a repository live reply summary. */
-export function summarizeReplySample(rows, { available = rows.length, requests = 0, partial = false, checkedAt = "" } = {}) {
+export function summarizeReplySample(
+  rows,
+  { available = rows.length, requests = 0, partial = false, failedCount = 0, checkedAt = "" } = {},
+) {
   const list = Array.isArray(rows) ? rows : [];
   const answerHours = list
     .map((r) => r.answerHours)
@@ -315,6 +342,8 @@ export function summarizeReplySample(rows, { available = rows.length, requests =
   let answered = 0;
   let silent = 0;
   let closed = 0;
+  let withdrawn = 0;
+  let closedQuiet = 0;
   let noReply14dEligible = 0;
   let noReply14dCount = 0;
   for (const r of list) {
@@ -322,6 +351,8 @@ export function summarizeReplySample(rows, { available = rows.length, requests =
     else if (r.status === "answered") answered += 1;
     else if (r.status === "silent") silent += 1;
     else if (r.status === "closed") closed += 1;
+    else if (r.status === "left") withdrawn += 1;
+    else if (r.status === "closed_quiet") closedQuiet += 1;
     if (r.eligible14d) {
       noReply14dEligible += 1;
       if (r.noReply14d) noReply14dCount += 1;
@@ -329,16 +360,19 @@ export function summarizeReplySample(rows, { available = rows.length, requests =
   }
   return {
     sampled: list.length,
-    available,
-    answered: answerHours.length,
+    available: Math.max(Number.isSafeInteger(available) && available >= 0 ? available : 0, list.length),
+    withReply: answerHours.length,
     merged,
-    answeredOpen: answered,
+    answered,
     silent,
     closed,
+    withdrawn,
+    closedQuiet,
     medianReplyHours: answerHours.length ? median(answerHours) : null,
     noReply14dCount,
     noReply14dEligible,
-    requests,
+    requests: Number.isSafeInteger(requests) && requests >= 0 ? requests : 0,
+    failedCount: Number.isSafeInteger(failedCount) && failedCount >= 0 ? failedCount : 0,
     partial: Boolean(partial),
     checkedAt,
   };
@@ -351,15 +385,18 @@ export function summarizeReplySample(rows, { available = rows.length, requests =
  * outside-PR timelines in small batches, capped by remaining hourly allowance. Never throws.
  */
 export async function runLiveReplySample(owner, name, recentPulls, { fetchImpl, now = new Date() } = {}) {
+  if (typeof owner !== "string" || typeof name !== "string") return { ok: false, error: { kind: "invalid" } };
   const slug = parseRepoSlug(`${owner}/${name}`);
   if (!slug) return { ok: false, error: { kind: "invalid" } };
   const fetchFn = fetchImpl !== undefined ? fetchImpl : typeof fetch === "function" ? fetch : null;
   if (typeof fetchFn !== "function") return { ok: false, error: { kind: "network" } };
+  const nowMs = now instanceof Date && Number.isFinite(now.getTime()) ? now.getTime() : Date.now();
+  const checkedAt = new Date(nowMs).toISOString();
   const { selected, available } = selectOutsidePulls(recentPulls, LIVE_REPLY_SAMPLE_LIMIT);
   if (selected.length === 0) {
     return {
       ok: true,
-      result: summarizeReplySample([], { available: 0, requests: 0, partial: false, checkedAt: now.toISOString() }),
+      result: summarizeReplySample([], { available: 0, requests: 0, partial: false, failedCount: 0, checkedAt }),
     };
   }
   const get = (url) => githubGet(fetchFn, url, LOOKUP_TIMEOUT_MS);
@@ -368,23 +405,28 @@ export async function runLiveReplySample(owner, name, recentPulls, { fetchImpl, 
     const quota = await get(`${LIVE_API_BASE}/rate_limit`);
     if (quota.ok) {
       const core = quota.data && quota.data.resources && quota.data.resources.core;
-      if (core && typeof core.remaining === "number") {
-        if (core.remaining < 1) {
+      if (core && typeof core.remaining === "number" && Number.isFinite(core.remaining)) {
+        const remaining = Math.floor(core.remaining);
+        if (remaining < 1) {
           const reset = typeof core.reset === "number" && Number.isFinite(core.reset) && core.reset > 0 ? core.reset : null;
           return { ok: false, error: { kind: "rate_limited", resetAt: reset } };
         }
-        allowance = Math.min(selected.length, core.remaining);
+        allowance = Math.min(selected.length, remaining);
       }
-    } else if (quota.error.kind === "network" || quota.error.kind === "timeout") {
+    } else if (
+      quota.error.kind === "rate_limited" ||
+      quota.error.kind === "network" ||
+      quota.error.kind === "timeout"
+    ) {
       return { ok: false, error: quota.error };
     }
     const picked = selected.slice(0, allowance);
     const base = `${LIVE_API_BASE}/repos/${encodeURIComponent(slug.owner)}/${encodeURIComponent(slug.name)}`;
     const evaluated = [];
     let requests = 0;
+    let failedCount = 0;
     let limited = null;
     let failed = null;
-    const nowMs = now.getTime();
     for (let i = 0; i < picked.length && !limited; i += LOOKUP_BATCH) {
       const batch = picked.slice(i, i + LOOKUP_BATCH);
       requests += batch.length;
@@ -395,7 +437,11 @@ export async function runLiveReplySample(owner, name, recentPulls, { fetchImpl, 
         if (answer.ok && answer.redirected) requests += 1;
         if (answer.ok && Array.isArray(answer.data)) evaluated.push(evaluateSampledPull(batch[j], answer.data, nowMs));
         else if (!answer.ok && answer.error.kind === "rate_limited") limited = answer.error;
-        else if (!answer.ok) failed = failed || answer.error;
+        else {
+          failedCount += 1;
+          if (!answer.ok) failed = failed || answer.error;
+          else failed = failed || { kind: "http" };
+        }
       });
     }
     if (!evaluated.length) return { ok: false, error: limited || failed || { kind: "http" } };
@@ -404,8 +450,9 @@ export async function runLiveReplySample(owner, name, recentPulls, { fetchImpl, 
       result: summarizeReplySample(evaluated, {
         available,
         requests,
+        failedCount,
         partial: Boolean(limited) || picked.length < selected.length,
-        checkedAt: now.toISOString(),
+        checkedAt,
       }),
     };
   } catch {

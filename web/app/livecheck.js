@@ -506,7 +506,7 @@ export function samplePullsFrom(res) {
     return {
       number: num(pr && pr.number),
       state: str(pr && pr.state),
-      draft: Boolean(pr && pr.draft),
+      draft: pr?.draft === true,
       createdAt: str(pr && pr.created_at),
       closedAt: str(pr && pr.closed_at),
       mergedAt: str(pr && pr.merged_at),

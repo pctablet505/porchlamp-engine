@@ -1580,14 +1580,15 @@ export function boot(win = window, doc = document) {
     if (!slug) return;
     const key = `${slug.owner}/${slug.name}`;
     const state = store.getState();
-    const existing = state.liveReplyByKey[key];
-    if (existing && existing.status === "loading") return;
     const checkEntry = state.liveCheckByKey[key];
     if (!checkEntry || !checkEntry.outcome || !checkEntry.outcome.ok) return;
     const fullName = checkEntry.outcome.result && checkEntry.outcome.result.repo ? checkEntry.outcome.result.repo.fullName : "";
     const canonicalSlug = fullName ? parseRepoSlug(fullName) : null;
     const target = canonicalSlug || slug;
     const canonicalKey = canonicalSlug ? `${canonicalSlug.owner}/${canonicalSlug.name}` : undefined;
+    const existing = state.liveReplyByKey[key];
+    const existingCanonical = canonicalKey ? state.liveReplyByKey[canonicalKey] : undefined;
+    if ((existing && existing.status === "loading") || (existingCanonical && existingCanonical.status === "loading")) return;
     const recentPulls = (checkEntry.outcome.result && checkEntry.outcome.result.recentPulls) || [];
     store.dispatch({ type: "LIVE_REPLY_LOADING", key, canonicalKey });
     const fetchImpl = typeof win.fetch === "function" ? win.fetch.bind(win) : undefined;

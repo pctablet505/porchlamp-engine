@@ -842,6 +842,8 @@ test("samplePullsFrom & selectOutsidePulls: filter drafts, bots, maintainers, gh
     { number: 4, state: "open", draft: false, created_at: daysAgo(20), closed_at: null, merged_at: null, author_association: "NONE", user: { login: "dependabot[bot]", type: "Bot" } },
     { number: 5, state: "open", draft: false, created_at: daysAgo(20), closed_at: null, merged_at: null, author_association: "NONE", user: null },
     { number: 6, state: "open", draft: false, created_at: "not-a-date", closed_at: null, merged_at: null, author_association: "NONE", user: { login: "carol", type: "User" } },
+    { number: 7, state: "open", draft: false, created_at: daysAgo(20), closed_at: null, merged_at: null, author_association: "NONE", user: { login: "ghost", type: "User" } },
+    { number: 8, state: "open", draft: false, created_at: daysAgo(20), closed_at: null, merged_at: null, author_association: "NONE", user: { login: "Ghost", type: "User" } },
     ...Array.from({ length: 18 }, (_, i) => ({
       number: 100 + i, state: "open", draft: false, created_at: daysAgo(2 + i), closed_at: null, merged_at: null,
       author_association: "FIRST_TIME_CONTRIBUTOR", user: { login: `ext${i}`, type: "User" },
@@ -852,10 +854,11 @@ test("samplePullsFrom & selectOutsidePulls: filter drafts, bots, maintainers, gh
   assert.equal(available, 19);
   assert.equal(selected.length, LIVE_REPLY_SAMPLE_LIMIT);
   assert.equal(selected[0].number, 1);
+  assert.ok(!selected.some((p) => p.login.toLowerCase() === "ghost"));
   assert.deepEqual(samplePullsFrom({ ok: false, error: { kind: "timeout" } }), []);
 });
 
-test("evaluateSampledPull & summarizeReplySample: median reply, 14d no-reply share, ready_for_review shift, and early self-close exclusion", () => {
+test("evaluateSampledPull & summarizeReplySample: median reply, 14d no-reply share, ready_for_review shift, early self-close parity, and full outcome accounting", () => {
   const nowMs = NOW.getTime();
   const hoursBefore = (h) => new Date(nowMs - h * 3600 * 1000).toISOString();
   // PR 1: opened 20d ago, maintainer reviewed after 4h, merged -> answered (4h), eligible14d=true, noReply14d=false.
@@ -880,7 +883,7 @@ test("evaluateSampledPull & summarizeReplySample: median reply, 14d no-reply sha
   assert.equal(r2.eligible14d, true);
   assert.equal(r2.noReply14d, true);
 
-  // PR 3: opened 20d ago, author closed after 2d with no reply -> excluded from 14d denominator.
+  // PR 3: opened 20d ago, author closed after 2d with no reply -> withdrawn, excluded from 14d denominator.
   const r3 = evaluateSampledPull(
     { number: 3, state: "closed", draft: false, createdAt: daysAgo(20), closedAt: daysAgo(18), mergedAt: "", association: "NONE", login: "ext3", type: "User" },
     [{ event: "closed", actor: { login: "ext3", type: "User" }, created_at: daysAgo(18) }],
@@ -889,7 +892,7 @@ test("evaluateSampledPull & summarizeReplySample: median reply, 14d no-reply sha
   assert.equal(r3.status, "left");
   assert.equal(r3.eligible14d, false);
 
-  // PR 4: opened 20d ago as draft, marked ready_for_review 3d ago, maintainer substantive comment 12h after ready -> not 14d eligible yet!
+  // PR 4: opened 20d ago as draft, marked ready_for_review 3d ago, maintainer substantive comment 12h after ready -> not 14d eligible yet.
   const r4 = evaluateSampledPull(
     { number: 4, state: "open", draft: false, createdAt: daysAgo(20), closedAt: "", mergedAt: "", association: "NONE", login: "ext4", type: "User" },
     [
@@ -902,26 +905,58 @@ test("evaluateSampledPull & summarizeReplySample: median reply, 14d no-reply sha
   assert.equal(Math.round(r4.answerHours), 12);
   assert.equal(r4.eligible14d, false);
 
-  const summary = summarizeReplySample([r1, r2, r3, r4], { available: 4, requests: 4, partial: false, checkedAt: NOW.toISOString() });
-  assert.equal(summary.sampled, 4);
-  assert.equal(summary.merged, 1);
-  assert.equal(summary.answeredOpen, 1);
-  assert.equal(summary.silent, 1);
-  assert.equal(summary.noReply14dEligible, 2);
-  assert.equal(summary.noReply14dCount, 1);
+  // PR 5: closed quietly by stale[bot] after 20d -> closed_quiet, counted in outcomes and 14d unanswered.
+  const r5 = evaluateSampledPull(
+    { number: 5, state: "closed", draft: false, createdAt: daysAgo(25), closedAt: daysAgo(5), mergedAt: "", association: "NONE", login: "ext5", type: "User" },
+    [{ event: "closed", actor: { login: "stale[bot]", type: "Bot" }, created_at: daysAgo(5) }],
+    nowMs,
+  );
+  assert.equal(r5.status, "closed_quiet");
+  assert.equal(r5.eligible14d, true);
+  assert.equal(r5.noReply14d, true);
+
+  // PR 6: author closed at day 2 with no prior reply, then maintainer commented at day 16 -> excluded from 14d denominator (matches gates.py).
+  const r6 = evaluateSampledPull(
+    { number: 6, state: "closed", draft: false, createdAt: daysAgo(20), closedAt: daysAgo(18), mergedAt: "", association: "NONE", login: "ext6", type: "User" },
+    [
+      { event: "closed", actor: { login: "ext6", type: "User" }, created_at: daysAgo(18) },
+      { event: "commented", author_association: "MEMBER", user: { login: "maint", type: "User" }, created_at: daysAgo(4), body: "Sorry we missed this earlier, feel free to reopen anytime!" },
+    ],
+    nowMs,
+  );
+  assert.equal(r6.eligible14d, false);
+  assert.equal(r6.noReply14d, false);
+
+  // Invalid createdAt must never produce epoch-1970 answerHours.
+  const badCreated = evaluateSampledPull(
+    { number: 9, state: "open", draft: false, createdAt: "not-a-date", closedAt: "", mergedAt: "", association: "NONE", login: "ext9", type: "User" },
+    [{ event: "reviewed", author_association: "MEMBER", user: { login: "maint", type: "User" }, submitted_at: daysAgo(1) }],
+    nowMs,
+  );
+  assert.equal(badCreated.answerHours, null);
+  assert.equal(badCreated.eligible14d, false);
+
+  const summary = summarizeReplySample([r1, r2, r3, r4, r5], { available: 5, requests: 5, partial: false, checkedAt: NOW.toISOString() });
+  assert.equal(summary.sampled, 5);
+  assert.equal(summary.merged + summary.answered + summary.silent + summary.closed + summary.withdrawn + summary.closedQuiet, summary.sampled);
+  assert.equal(summary.withdrawn, 1);
+  assert.equal(summary.closedQuiet, 1);
+  assert.equal(summary.noReply14dEligible, 3);
+  assert.equal(summary.noReply14dCount, 2);
   assert.equal(Math.round(summary.medianReplyHours), 8); // median(4, 12)
+  assert.equal(copy.liveReplyStatusValue(summary), "1 merged, 1 answered, 1 waiting, 1 withdrawn, 1 closed without reply");
 });
 
-test("runLiveReplySample: respects invalid slugs, empty PRs, quota guard, partial allowance, and no-credentials fetch", async () => {
+test("runLiveReplySample: respects invalid slugs/types/now, quota errors, mid-flight 403/500, redirects, and no-credentials fetch", async () => {
   const calls = [];
   const makePulls = (n) => Array.from({ length: n }, (_, i) => ({
     number: i + 1, state: "open", draft: false, createdAt: daysAgo(20), closedAt: "", mergedAt: "",
     association: "NONE", login: `u${i}`, type: "User",
   }));
-  const fetchMock = ({ remaining = 60, timelines = {} } = {}) => async (url, init) => {
+  const fetchMock = ({ remaining = 60, rateLimitReply = null, timelines = {} } = {}) => async (url, init) => {
     calls.push({ url, init });
     const p = new URL(url).pathname;
-    if (p === "/rate_limit") return reply({ resources: { core: { remaining, reset: 1792080404 } } });
+    if (p === "/rate_limit") return rateLimitReply ? rateLimitReply() : reply({ resources: { core: { remaining, reset: 1792080404 } } });
     const m = p.match(/\/issues\/(\d+)\/timeline$/);
     if (m) {
       const handler = timelines[Number(m[1])];
@@ -932,16 +967,65 @@ test("runLiveReplySample: respects invalid slugs, empty PRs, quota guard, partia
   };
 
   assert.deepEqual(await runLiveReplySample("acme", "../bad", makePulls(2), { fetchImpl: fetchMock(), now: NOW }), { ok: false, error: { kind: "invalid" } });
+  assert.deepEqual(await runLiveReplySample(undefined, undefined, makePulls(2), { fetchImpl: fetchMock(), now: NOW }), { ok: false, error: { kind: "invalid" } });
   assert.equal(calls.length, 0);
 
-  const empty = await runLiveReplySample("acme", "widget", [], { fetchImpl: fetchMock(), now: NOW });
+  // Empty list with invalid Date never throws.
+  const empty = await runLiveReplySample("acme", "widget", [], { fetchImpl: fetchMock(), now: new Date("bad") });
   assert.equal(empty.ok, true);
   assert.equal(empty.result.sampled, 0);
   assert.equal(calls.length, 0);
 
+  // /rate_limit returning remaining: 0 or HTTP 403 rate_limited stops before spending timeline requests.
   const zeroQuota = await runLiveReplySample("acme", "widget", makePulls(3), { fetchImpl: fetchMock({ remaining: 0 }), now: NOW });
   assert.deepEqual(zeroQuota, { ok: false, error: { kind: "rate_limited", resetAt: 1792080404 } });
   assert.equal(calls.length, 1);
+
+  calls.length = 0;
+  const quota403 = await runLiveReplySample("acme", "widget", makePulls(3), {
+    fetchImpl: fetchMock({ rateLimitReply: () => reply({}, { status: 403, headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "1792080404" } }) }),
+    now: NOW,
+  });
+  assert.deepEqual(quota403, { ok: false, error: { kind: "rate_limited", resetAt: 1792080404 } });
+  assert.equal(calls.length, 1);
+
+  // /rate_limit returning remaining: NaN falls back cleanly instead of producing picked=[].
+  calls.length = 0;
+  const nanQuota = await runLiveReplySample("acme", "widget", makePulls(2), { fetchImpl: fetchMock({ remaining: Number.NaN }), now: NOW });
+  assert.equal(nanQuota.ok, true);
+  assert.equal(nanQuota.result.sampled, 2);
+
+  // Mid-flight 403 on batch 1 stops before batch 2 and marks partial=true.
+  calls.length = 0;
+  const midLimited = await runLiveReplySample("acme", "widget", makePulls(8), {
+    fetchImpl: fetchMock({
+      timelines: {
+        5: () => reply({}, { status: 403, headers: { "x-ratelimit-remaining": "0" } }),
+      },
+    }),
+    now: NOW,
+  });
+  assert.equal(midLimited.ok, true);
+  assert.equal(midLimited.result.sampled, 4);
+  assert.equal(midLimited.result.partial, true);
+  assert.equal(calls.length, 6); // 1 rate_limit + 5 in batch 1; batch 2 never fired
+
+  // Mid-flight 500 surfaces failedCount rather than hiding failed timelines, and redirected timelines add +1 request.
+  calls.length = 0;
+  const midFailed = await runLiveReplySample("acme", "widget", makePulls(3), {
+    fetchImpl: fetchMock({
+      timelines: {
+        1: () => reply([], { redirected: true }),
+        2: () => reply({}, { status: 500 }),
+      },
+    }),
+    now: NOW,
+  });
+  assert.equal(midFailed.ok, true);
+  assert.equal(midFailed.result.sampled, 2);
+  assert.equal(midFailed.result.failedCount, 1);
+  assert.equal(midFailed.result.partial, false);
+  assert.equal(midFailed.result.requests, 4); // 3 calls + 1 redirect
 
   calls.length = 0;
   const partial = await runLiveReplySample("acme", "widget", makePulls(6), { fetchImpl: fetchMock({ remaining: 2 }), now: NOW });
@@ -969,12 +1053,12 @@ test("only the reply-sample button runs a reply sample: app.js calls runLiveRepl
   }
 });
 
-test("livepanel & state: opt-in reply sample renders button, loading, result, and error states without mutating state", () => {
+test("livepanel & state: opt-in reply sample renders safely on normal, canonical-renamed, error, and hostile states", () => {
   const pulls = [{
     number: 7, state: "open", draft: false, createdAt: daysAgo(20), closedAt: "", mergedAt: "",
     association: "CONTRIBUTOR", login: "ext", type: "User",
   }];
-  const checkDone = { ok: true, result: { ...okOutcome().result, recentPulls: pulls } };
+  const checkDone = { ok: true, result: { ...okOutcome({ repo: { fullName: "Acme/Widget" } }).result, recentPulls: pulls } };
   const s0 = reduce(defaultState(), { type: "LIVE_CHECK_DONE", key: "acme/widget", outcome: checkDone });
   const beforeHtml = renderNotInSnapshot(s0, "acme/widget");
   assert.ok(beforeHtml.includes('data-live-reply-sample="acme/widget"'));
@@ -988,8 +1072,8 @@ test("livepanel & state: opt-in reply sample renders button, loading, result, an
   const replyDone = {
     ok: true,
     result: {
-      sampled: 5, available: 5, answered: 4, merged: 3, answeredOpen: 1, silent: 1, closed: 0,
-      medianReplyHours: 6.5, noReply14dCount: 1, noReply14dEligible: 4, requests: 5, partial: false, checkedAt: NOW.toISOString(),
+      sampled: 5, available: 5, withReply: 4, merged: 3, answered: 1, silent: 1, closed: 0, withdrawn: 0, closedQuiet: 0,
+      medianReplyHours: 6.5, noReply14dCount: 1, noReply14dEligible: 4, requests: 5, failedCount: 0, partial: false, checkedAt: NOW.toISOString(),
     },
   };
   const s2 = reduce(s1, { type: "LIVE_REPLY_DONE", key: "acme/widget", canonicalKey: "Acme/Widget", outcome: replyDone });
@@ -1000,7 +1084,30 @@ test("livepanel & state: opt-in reply sample renders button, loading, result, an
   assert.ok(doneHtml.includes("1 of 4 (25%)"));
   assert.ok(doneHtml.includes("3 merged, 1 answered, 1 waiting"));
 
-  const sErr = reduce(s1, { type: "LIVE_REPLY_DONE", key: "acme/widget", outcome: { ok: false, error: { kind: "network" } } });
+  // Canonical key update supersedes a stale alias error when revisiting the alias drawer.
+  const staleAlias = {
+    ...s0,
+    liveReplyByKey: {
+      "acme/widget": { status: "done", outcome: { ok: false, error: { kind: "network" } } },
+      "Acme/Widget": { status: "done", outcome: replyDone },
+    },
+  };
+  assert.ok(renderNotInSnapshot(staleAlias, "acme/widget").includes('data-live-reply-result="true"'));
+
+  const sErr = reduce(s1, { type: "LIVE_REPLY_DONE", key: "acme/widget", canonicalKey: "Acme/Widget", outcome: { ok: false, error: { kind: "network" } } });
   const errHtml = renderNotInSnapshot(sErr, "acme/widget");
   assert.ok(errHtml.includes('role="alert"') && errHtml.includes('data-live-reply-sample="acme/widget"'));
+
+  // Hostile/malformed reply results must never throw or print NaN/Infinity/undefined.
+  for (const hostileOutcome of [
+    { ok: true, result: null },
+    { ok: true, result: {} },
+    { ok: true, result: { sampled: Number.NaN, available: Number.POSITIVE_INFINITY, medianReplyHours: 1e21, requests: Number.NaN, merged: Number.POSITIVE_INFINITY, answered: "3", partial: true } },
+  ]) {
+    const hostileState = { ...s0, liveReplyByKey: { "acme/widget": { status: "done", outcome: hostileOutcome } } };
+    const html = renderNotInSnapshot(hostileState, "acme/widget");
+    assert.ok(!html.includes("NaN") && !html.includes("Infinity") && !html.includes("undefined"), html);
+  }
+  assert.equal(copy.liveReplyAnnouncement({ ok: true }), copy.liveErrorText({ kind: "http" }));
+  assert.equal(copy.liveReplyAnnouncement({ ok: true, result: { sampled: Number.NaN } }), "Live reply sample done: read 0 outside pull requests.");
 });
