@@ -2786,17 +2786,18 @@ def _verify_hub_extras(
             )
 
     repos_index_path = site / "data" / sid / "repos-index.json"
-    if repos_index_path.is_file():
+    repos_dir = site / "data" / sid / "repos"
+    ledger.equal("repos-index.json exists", repos_index_path.is_file(), True)
+    ledger.equal("repos/ shard directory exists", repos_dir.is_dir(), True)
+    if repos_index_path.is_file() and repos_dir.is_dir():
         got_index = json.loads(repos_index_path.read_text(encoding="utf-8"))
         bucket_fn = _export_static().bucket_of
         shard_details: dict[tuple[str, str], dict] = {}
-        repos_dir = site / "data" / sid / "repos"
-        if repos_dir.is_dir():
-            for shard_file in sorted(repos_dir.glob("*.json")):
-                for full_key, rec in json.loads(shard_file.read_text(encoding="utf-8")).items():
-                    if "/" in full_key and isinstance(rec, dict) and isinstance(rec.get("detail"), dict):
-                        owner, name = full_key.split("/", 1)
-                        shard_details[(owner, name)] = rec["detail"]
+        for shard_file in sorted(repos_dir.glob("*.json")):
+            for full_key, rec in json.loads(shard_file.read_text(encoding="utf-8")).items():
+                if "/" in full_key and isinstance(rec, dict) and isinstance(rec.get("detail"), dict):
+                    owner, name = full_key.split("/", 1)
+                    shard_details[(owner, name)] = rec["detail"]
         expected_index = hub_pages.build_repos_index(
             shard_details, boards, bucket_fn=bucket_fn, snapshot_id=sid, min_n=min_n
         )
@@ -2807,21 +2808,37 @@ def _verify_hub_extras(
             ).fetchone()
         finally:
             conn.close()
+        got_repos = got_index.get("repos") if isinstance(got_index.get("repos"), dict) else {}
+        want_repos = expected_index["repos"]
         ledger.equal("repos-index.json snapshot_id", got_index.get("snapshot_id"), sid)
         ledger.equal("repos-index.json count matches DB", got_index.get("count"), db_distinct_lower)
-        ledger.equal("repos-index.json count matches repos len", got_index.get("count"), len(got_index.get("repos") or {}))
-        ledger.equal("repos-index.json matches exported shards and boards", got_index, expected_index)
+        ledger.equal("repos-index.json count matches repos len", got_index.get("count"), len(got_repos))
+        ledger.equal("repos-index.json missing slugs", sorted(set(want_repos) - set(got_repos))[:5], [])
+        ledger.equal("repos-index.json extra slugs", sorted(set(got_repos) - set(want_repos))[:5], [])
+        for slug in sorted(set(got_repos) & set(want_repos)):
+            ledger.equal(f"repos-index.json {slug}", got_repos[slug], want_repos[slug])
 
     latest_ptr = site / "data" / "latest.json"
     if latest_ptr.is_file():
         ptr = json.loads(latest_ptr.read_text(encoding="utf-8"))
+        paths = ptr.get("paths") or {}
         ledger.equal("data/latest.json names current snapshot", ptr.get("snapshot_id"), sid)
-        for key in ("snapshot", "methodology", "hubs", "repos_index"):
-            rel = (ptr.get("paths") or {}).get(key, "").lstrip("/")
-            ledger.equal(f"data/latest.json points to existing {key}", bool(rel) and (site / rel).is_file(), True)
+        expected_paths = {
+            "snapshot": f"/data/{sid}/snapshot.json",
+            "methodology": f"/data/{sid}/methodology.json",
+            "hubs": f"/data/{sid}/hubs.json",
+            "repos_index": f"/data/{sid}/repos-index.json",
+        }
         if report is not None:
-            rel_rep = (ptr.get("paths") or {}).get("report", "").lstrip("/")
-            ledger.equal("data/latest.json points to existing report", bool(rel_rep) and (site / rel_rep).is_file(), True)
+            expected_paths["report"] = f"/data/{sid}/report.json"
+        for key, want_rel in expected_paths.items():
+            got_rel = paths.get(key)
+            ledger.equal(f"data/latest.json path for {key}", got_rel, want_rel)
+            ledger.equal(
+                f"data/latest.json points to existing {key}",
+                isinstance(got_rel, str) and bool(got_rel) and (site / got_rel.lstrip("/")).is_file(),
+                True,
+            )
 
     bal_file = site / "data" / sid / "leaderboard-balanced.json"
     if (site / "badge").is_dir() and bal_file.is_file():

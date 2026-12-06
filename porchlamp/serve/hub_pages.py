@@ -241,6 +241,14 @@ def badge_payload(detail: Mapping[str, Any], board_row: Mapping[str, Any] | None
     }
 
 
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_num(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
 def build_repos_index(
     details: Mapping[tuple[str, str], Mapping[str, Any]],
     boards: Mapping[str, Mapping[str, Any]],
@@ -258,7 +266,7 @@ def build_repos_index(
     ft_rank_by_key = {(r["owner"], r["name"]): int(r["rank"]) for r in (boards.get("first_timer") or {}).get("rows") or ()}
     ordered_keys = sorted(
         details,
-        key=lambda key: (0 if details[key].get("rated") else 1, key[0].lower(), key[1].lower()),
+        key=lambda key: (0 if details[key].get("rated") else 1, key[0].lower(), key[1].lower(), key[0], key[1]),
     )
     repos: dict[str, dict[str, Any]] = {}
     for key in ordered_keys:
@@ -279,10 +287,10 @@ def build_repos_index(
             row = balanced_by_key.get(key) or {}
             entry["status"] = "rated"
             rank = detail.get("rank") if detail.get("rank") is not None else row.get("rank")
-            if rank is not None:
+            if _is_int(rank) and rank > 0:
                 entry["rank"] = int(rank)
             score = row.get("porchlamp") if row.get("porchlamp") is not None else detail.get("porchlamp")
-            if isinstance(score, (int, float)):
+            if _is_num(score):
                 entry["score"] = round(float(score), 2)
             tier = detail.get("tier") or row.get("tier")
             if tier:
@@ -297,13 +305,15 @@ def build_repos_index(
             if ft_rank is not None:
                 entry["first_timer_rank"] = ft_rank
             hrs = row.get("first_reply_hours")
-            if isinstance(hrs, (int, float)) and (row.get("first_reply_n") or 0) >= min_n:
+            reply_n = row.get("first_reply_n")
+            if _is_num(hrs) and _is_int(reply_n) and reply_n >= min_n:
                 entry["reply_h"] = round(float(hrs), 4)
-                entry["reply_n"] = int(row["first_reply_n"])
+                entry["reply_n"] = int(reply_n)
             share = row.get("no_reply_14d_share")
-            if isinstance(share, (int, float)) and (row.get("no_reply_14d_n") or 0) >= min_n:
+            no_reply_n = row.get("no_reply_14d_n")
+            if _is_num(share) and _is_int(no_reply_n) and no_reply_n >= min_n:
                 entry["no_reply_share"] = round(float(share), 4)
-                entry["no_reply_n"] = int(row["no_reply_14d_n"])
+                entry["no_reply_n"] = int(no_reply_n)
         else:
             raw_gate = detail.get("gate_reason")
             raw_unrated = detail.get("unrated_reason")
@@ -314,10 +324,15 @@ def build_repos_index(
                 entry["reason"] = reason
                 if reason == "black_hole":
                     bh = detail.get("black_hole_evidence")
-                    if isinstance(bh, Mapping) and isinstance(bh.get("population_n"), int) and bh["population_n"] > 0:
+                    if (
+                        isinstance(bh, Mapping)
+                        and _is_int(bh.get("population_n"))
+                        and bh["population_n"] > 0
+                        and _is_int(bh.get("unanswered"))
+                    ):
                         entry["bh_unanswered"] = int(bh["unanswered"])
                         entry["bh_counted"] = int(bh["population_n"])
-                        if isinstance(bh.get("ignored"), int):
+                        if _is_int(bh.get("ignored")):
                             entry["bh_ignored"] = int(bh["ignored"])
             else:
                 reason = str(
