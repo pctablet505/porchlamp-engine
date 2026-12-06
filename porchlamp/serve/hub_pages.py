@@ -390,7 +390,10 @@ def _sanitize_issue_title(value: Any) -> str | None:
     normalized = " ".join(value.split())
     if not normalized or _UNSAFE_EXPORT_TEXT_RE.search(normalized):
         return None
-    return normalized[:160].rstrip() or None
+    clipped = normalized[:160].rstrip()
+    if not clipped or _UNSAFE_EXPORT_TEXT_RE.search(clipped):
+        return None
+    return clipped
 
 
 def _sanitize_newcomer_label(value: Any) -> str | None:
@@ -401,7 +404,15 @@ def _sanitize_newcomer_label(value: Any) -> str | None:
         return None
     if _UNSAFE_EXPORT_TEXT_RE.search(normalized) or _UNSAFE_LABEL_WORD_RE.search(normalized):
         return None
-    return normalized[:64].rstrip() or None
+    clipped = normalized[:64].rstrip()
+    if (
+        not clipped
+        or not gfi_labels.NEWCOMER_ALIAS_RE.search(clipped)
+        or _UNSAFE_EXPORT_TEXT_RE.search(clipped)
+        or _UNSAFE_LABEL_WORD_RE.search(clipped)
+    ):
+        return None
+    return clipped
 
 
 def _safe_slug_part(value: Any) -> str | None:
@@ -577,9 +588,12 @@ def _is_valid_iso_date(value: Any) -> bool:
 def _playbook_target_for(param_id: str, value: Any) -> tuple[float, str] | None:
     """Return ``(target_score, action_key)`` for a measured maintainer-controllable parameter, or None."""
     if param_id == "promotion_ladder":
-        if value in ("CLOSED", "AD_HOC"):
+        # Priority in porchlamp.collect.governance is VERIFIED > CLOSED > DOCUMENTED > AD_HOC:
+        # CLOSED outranks DOCUMENTED, so only AD_HOC gains points from documentation alone,
+        # while both CLOSED and DOCUMENTED reach VERIFIED (100) via an observed outsider promotion.
+        if value == "AD_HOC":
             return (75.0, "promotion_ladder_documented")
-        if value == "DOCUMENTED":
+        if value in ("CLOSED", "DOCUMENTED"):
             return (100.0, "promotion_ladder_verified")
         return None
     if param_id == "ai_posture":
@@ -657,7 +671,7 @@ def build_maintainer_playbook(
         return None
     base_tier = aggregate.apply_ceiling(aggregate.tier_from_score(base_raw), base_ceiling)
 
-    candidates: list[dict[str, Any]] = []
+    candidates: list[tuple[dict[str, Any], bool]] = []
     for input_id in constants.PARAM_INPUT_IDS:
         current = base_params[input_id]
         if not current.measured or current.score is None:
@@ -699,19 +713,19 @@ def build_maintainer_playbook(
         }
         if new_tier != base_tier:
             entry["projected_tier"] = new_tier
-        if base_ceiling is not None and uncapped_tier != new_tier:
-            entry["capped"] = True
-        candidates.append(entry)
+        is_capped = base_ceiling is not None and uncapped_tier != new_tier
+        candidates.append((entry, is_capped))
 
-    candidates.sort(key=lambda item: (-item["gain_points"], item["param_id"]))
+    candidates.sort(key=lambda pair: (-pair[0]["gain_points"], pair[0]["param_id"]))
     top = candidates[:max_actions]
     if not top:
         return None
-    tier_capped = any(item.pop("capped", False) for item in top)
+    actions = [entry for entry, _ in top]
+    tier_capped = any(is_capped for _, is_capped in top)
     result: dict[str, Any] = {
         "current_score": round(base_raw, 2),
         "current_tier": base_tier,
-        "actions": top,
+        "actions": actions,
     }
     if base_ceiling is not None and tier_capped:
         result["tier_ceiling"] = base_ceiling
@@ -727,14 +741,19 @@ def load_previous_snapshot_index(
     """Read ranked repository baselines from a previously published static site directory.
 
     Reads ``data/<prev_sid>/repos-index.json`` when present, falling back cleanly to
-    ``data/<prev_sid>/leaderboard-balanced.json`` for older published sites. Returns ``None``
-    if no distinct prior snapshot exists or files are unreadable.
+    ``data/<prev_sid>/leaderboard-balanced.json`` for older published sites. Requires
+    a valid ISO date strictly older than ``current_snapshot_id``. Returns ``None``
+    if no earlier snapshot exists or files are unreadable.
     """
-    if previous_site is None:
+    if previous_site is None or not _is_valid_iso_date(current_snapshot_id):
         return None
     data_root = previous_site / "data"
     if not data_root.is_dir():
         return None
+
+    def _has_snapshot_data(sid: str) -> bool:
+        d = data_root / sid
+        return d.is_dir() and ((d / "repos-index.json").is_file() or (d / "leaderboard-balanced.json").is_file())
 
     prev_sid: str | None = None
     latest_path = data_root / "latest.json"
@@ -743,8 +762,9 @@ def load_previous_snapshot_index(
             ptr = json.loads(latest_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             ptr = None
-        if isinstance(ptr, Mapping) and _is_valid_iso_date(ptr.get("snapshot_id")):
-            prev_sid = ptr["snapshot_id"]
+        cand = ptr.get("snapshot_id") if isinstance(ptr, Mapping) else None
+        if _is_valid_iso_date(cand) and cand < current_snapshot_id and _has_snapshot_data(cand):
+            prev_sid = cand
     if not prev_sid:
         candidates = sorted(
             (
@@ -752,13 +772,13 @@ def load_previous_snapshot_index(
                 for child in data_root.iterdir()
                 if child.is_dir()
                 and _is_valid_iso_date(child.name)
-                and child.name != current_snapshot_id
-                and ((child / "repos-index.json").is_file() or (child / "leaderboard-balanced.json").is_file())
+                and child.name < current_snapshot_id
+                and _has_snapshot_data(child.name)
             ),
             reverse=True,
         )
         prev_sid = candidates[0] if candidates else None
-    if not prev_sid or prev_sid == current_snapshot_id:
+    if not prev_sid or prev_sid >= current_snapshot_id:
         return None
 
     snap_dir = data_root / prev_sid
@@ -771,14 +791,23 @@ def load_previous_snapshot_index(
             doc = None
         raw_repos = doc.get("repos") if isinstance(doc, Mapping) else None
         if isinstance(raw_repos, Mapping):
-            for slug, item in raw_repos.items():
+            ordered_items = sorted(
+                (
+                    (slug, item)
+                    for slug, item in raw_repos.items()
+                    if isinstance(slug, str) and isinstance(item, Mapping)
+                ),
+                key=lambda kv: (kv[1].get("rank") if _is_int(kv[1].get("rank")) else 10**9, kv[0]),
+            )
+            for slug, item in ordered_items:
                 if (
-                    not isinstance(slug, str)
-                    or not isinstance(item, Mapping)
-                    or item.get("status") != "ranked"
+                    item.get("status") != "rated"
                     or not (_is_int(item.get("rank")) and item["rank"] > 0)
                     or not (_is_num(item.get("score")) and 0.0 <= float(item["score"]) <= 100.0)
                 ):
+                    continue
+                slug_low = slug.lower()
+                if slug_low in prior:
                     continue
                 rec: dict[str, Any] = {
                     "rank": int(item["rank"]),
@@ -792,7 +821,7 @@ def load_previous_snapshot_index(
                     and item["reply_n"] >= min_n
                 ):
                     rec["reply_h"] = float(item["reply_h"])
-                prior[slug.lower()] = rec
+                prior[slug_low] = rec
     if not prior:
         bal_path = snap_dir / "leaderboard-balanced.json"
         if bal_path.is_file():
@@ -841,7 +870,12 @@ def build_snapshot_delta(
     """Compute deterministic rank, score, and reply-latency deltas from a prior snapshot entry."""
     if not isinstance(detail, Mapping) or not isinstance(prior_entry, Mapping):
         return None
+    if not detail.get("eligible") or not detail.get("rated"):
+        return None
     if not _is_valid_iso_date(prev_sid):
+        return None
+    cur_sid = detail.get("snapshot_id")
+    if isinstance(cur_sid, str) and _is_valid_iso_date(cur_sid) and prev_sid >= cur_sid:
         return None
     cur_rank, prev_rank = detail.get("rank"), prior_entry.get("rank")
     cur_score, prev_score = detail.get("porchlamp"), prior_entry.get("score")
@@ -849,14 +883,20 @@ def build_snapshot_delta(
         return None
     if not (_is_num(cur_score) and _is_num(prev_score)):
         return None
-    score_delta = round(float(cur_score) - float(prev_score), 2)
+    cur_score_f, prev_score_f = float(cur_score), float(prev_score)
+    if not (0.0 <= cur_score_f <= 100.0 and 0.0 <= prev_score_f <= 100.0):
+        return None
+    prev_score_r = round(prev_score_f, 2)
+    if prev_score_r == 0:
+        prev_score_r = 0.0
+    score_delta = round(cur_score_f - prev_score_f, 2)
     if score_delta == 0:
         score_delta = 0.0
     delta: dict[str, Any] = {
         "previous_snapshot_id": prev_sid,
         "previous_rank": int(prev_rank),
         "rank_delta": int(prev_rank) - int(cur_rank),
-        "previous_score": round(float(prev_score), 2),
+        "previous_score": prev_score_r,
         "score_delta": score_delta,
     }
     if isinstance(prior_entry.get("tier"), str) and prior_entry["tier"]:

@@ -647,6 +647,9 @@ def test_sanitizer_rejects_forbidden_patterns_straddling_slice_boundary():
     assert hub_pages._sanitize_issue_title("Fix bug " + "x" * 148 + " /home/alice/project") is None
     assert hub_pages._sanitize_issue_title("Fix bug " + "x" * 150 + " https://evil.example/x") is None
     assert hub_pages._sanitize_newcomer_label("good first issue " + "x" * 45 + " PyPI") is None
+    # Post-slice truncation must never synthesize _BAD_TEXT ("nullity" -> "null") or lose the newcomer alias.
+    assert hub_pages._sanitize_newcomer_label("good first issue " + "x" * 42 + " nullity") is None
+    assert hub_pages._sanitize_newcomer_label("a" * 60 + " good first issue") is None
     # Trailing space at slice boundary is stripped cleanly in both hub_pages and labels._shape_issue.
     trimmed = hub_pages._sanitize_issue_title("a" * 159 + " " + "b" * 10)
     assert trimmed == "a" * 159
@@ -714,32 +717,71 @@ def test_build_maintainer_playbook_exact_v2_counterfactual_and_guards():
     ]
     assert hub_pages.build_maintainer_playbook(detail, maxed_ev) is None
 
+    # CLOSED promotion_ladder outranks DOCUMENTED in v2: must recommend VERIFIED (100), never DOCUMENTED (75).
+    closed_ev = [
+        {**row, "score": 10.0, "value": "CLOSED"} if row["param_id"] == "promotion_ladder" else row
+        for row in maxed_ev
+    ]
+    closed_pb = hub_pages.build_maintainer_playbook(detail, closed_ev)
+    assert closed_pb is not None
+    assert closed_pb["actions"][0]["action_key"] == "promotion_ladder_verified"
+
+    # Coverage-capped repo (75% coverage -> ceiling B) with >=3 capped actions must NEVER leak internal "capped" keys.
+    capped_ev = []
+    for pid in constants.PARAM_INPUT_IDS:
+        pillar = PARAMS[pid].pillar
+        if pillar == "criticality":
+            capped_ev.append({"param_id": pid, "pillar": pillar, "measured": False, "score": None, "value": None, "n": 0, "unmeasured_reason": "third_party_gap"})
+        elif pid in ("ttfhr_hours", "dr90_decision_rate", "mr_first_rate"):
+            capped_ev.append({"param_id": pid, "pillar": pillar, "measured": True, "score": 40.0, "value": 72.0, "n": 20})
+        else:
+            capped_ev.append({"param_id": pid, "pillar": pillar, "measured": True, "score": 90.0, "value": "VERIFIED" if pid == "promotion_ladder" else "DCO", "n": 20})
+    capped_pb = hub_pages.build_maintainer_playbook(detail, capped_ev, max_actions=3)
+    assert capped_pb is not None
+    assert capped_pb.get("tier_ceiling") == "B"
+    assert len(capped_pb["actions"]) == 3
+    assert all("capped" not in a for a in capped_pb["actions"])
+
 
 def test_load_previous_snapshot_index_and_snapshot_delta(tmp_path):
     prev_site = tmp_path / "prev-site"
     prev_data = prev_site / "data" / "2026-09-14"
     prev_data.mkdir(parents=True)
     (prev_site / "data" / "latest.json").write_text(json.dumps({"snapshot_id": "2026-09-14"}), encoding="utf-8")
-    (prev_data / "repos-index.json").write_text(
-        json.dumps({
-            "snapshot_id": "2026-09-14",
-            "count": 2,
-            "repos": {
-                "org/alpha": {"status": "ranked", "rank": 15, "score": 70.0, "tier": "B", "reply_h": 12.5, "reply_n": 20},
-                "org/gated": {"status": "gated", "reason": "black_hole"},
+    # Build repos-index.json with the real hub_pages.build_repos_index() generator (emits status="rated").
+    real_index = hub_pages.build_repos_index(
+        {
+            ("org", "alpha"): {"owner": "org", "name": "alpha", "ecosystem": "pypi", "eligible": True, "rated": True, "rank": 15, "porchlamp": 70.0, "tier": "B"},
+            ("org", "gated"): {"owner": "org", "name": "gated", "ecosystem": "pypi", "eligible": False, "rated": False, "gate_reason": "black_hole"},
+        },
+        {
+            "balanced": {
+                "rows": [
+                    {"owner": "org", "name": "alpha", "ecosystem": "pypi", "rank": 15, "porchlamp": 70.0, "tier": "B", "first_reply_hours": 12.5, "first_reply_n": 20},
+                ],
             },
-        }),
-        encoding="utf-8",
+        },
+        bucket_fn=lambda _o, _n: "00",
+        snapshot_id="2026-09-14",
+        min_n=10,
     )
+    assert real_index["repos"]["org/alpha"]["status"] == "rated"
+    (prev_data / "repos-index.json").write_text(json.dumps(real_index), encoding="utf-8")
     loaded = hub_pages.load_previous_snapshot_index(prev_site, current_snapshot_id="2026-10-14")
     assert loaded is not None
     prev_sid, by_slug = loaded
     assert prev_sid == "2026-09-14" and list(by_slug) == ["org/alpha"]
-    # Same snapshot_id must return None (never compute self-delta).
+    # Same or older current_snapshot_id must never load a same-day or future snapshot.
     assert hub_pages.load_previous_snapshot_index(prev_site, current_snapshot_id="2026-09-14") is None
+    assert hub_pages.load_previous_snapshot_index(prev_site, current_snapshot_id="2026-08-14") is None
+    # When latest.json matches current_snapshot_id, fall back to the newest earlier directory!
+    (prev_site / "data" / "latest.json").write_text(json.dumps({"snapshot_id": "2026-10-14"}), encoding="utf-8")
+    fb_older = hub_pages.load_previous_snapshot_index(prev_site, current_snapshot_id="2026-10-14")
+    assert fb_older is not None and fb_older[0] == "2026-09-14"
+    (prev_site / "data" / "latest.json").write_text(json.dumps({"snapshot_id": "2026-09-14"}), encoding="utf-8")
 
     delta = hub_pages.build_snapshot_delta(
-        {"rank": 10, "porchlamp": 74.25},
+        {"eligible": True, "rated": True, "snapshot_id": "2026-10-14", "rank": 10, "porchlamp": 74.25},
         [{"param_id": "ttfhr_hours", "measured": True, "value": 8.0, "n": 18}],
         prev_sid,
         by_slug["org/alpha"],
@@ -753,8 +795,28 @@ def test_load_previous_snapshot_index_and_snapshot_delta(tmp_path):
         "previous_tier": "B",
         "reply_hours_delta": -4.5,
     }
-    # Invalid calendar date rejected cleanly.
-    assert hub_pages.build_snapshot_delta({"rank": 10, "porchlamp": 74.25}, [], "2026-13-99", by_slug["org/alpha"]) is None
+    # Invalid calendar dates, unranked details, and same/future prev_sid rejected cleanly.
+    assert hub_pages.build_snapshot_delta({"eligible": True, "rated": True, "rank": 10, "porchlamp": 74.25}, [], "2026-13-99", by_slug["org/alpha"]) is None
+    assert hub_pages.build_snapshot_delta({"eligible": False, "rated": False, "rank": 10, "porchlamp": 74.25}, [], prev_sid, by_slug["org/alpha"]) is None
+    assert hub_pages.build_snapshot_delta({"eligible": True, "rated": True, "snapshot_id": "2026-09-14", "rank": 10, "porchlamp": 74.25}, [], "2026-09-14", by_slug["org/alpha"]) is None
+
+    # Verifier _expected_project_hooks must never crash on invalid calendar dates or unknown playbook action keys.
+    words, labels = verify_static_export._project_copy()
+    synth_detail = {
+        "eligible": True, "rated": True, "snapshot_id": "2026-10-14", "raw_hash": None,
+        "rank": 1, "porchlamp": 80.0, "coverage": 0.9, "tier": "A", "tier_ceiling": None,
+        "quadrant": "Sweet Spot", "leverage": None, "friction": None,
+        "leverage_coverage": None, "friction_coverage": None,
+        **{f"p_{p}": None for p in ("responsiveness", "criticality", "governance", "rigor", "accessibility")},
+        **{f"c_{p}": 0.0 for p in ("responsiveness", "criticality", "governance", "rigor", "accessibility")},
+    }
+    bad_hooks = verify_static_export._expected_project_hooks(
+        synth_detail,
+        [], None, None, None, words, labels,
+        playbook={"actions": [{"action_key": "unknown_key", "gain_points": 5.0, "projected_score": 85.0}]},
+        snapshot_delta={"previous_snapshot_id": "2026-02-30", "previous_rank": 2, "rank_delta": 1, "previous_score": 75.0, "score_delta": 5.0},
+    )
+    assert not any(k.startswith(("playbook.", "delta.")) for k in bad_hooks)
 
     # Fallback to leaderboard-balanced.json when repos-index.json is absent.
     (prev_data / "repos-index.json").unlink()
@@ -770,7 +832,7 @@ def test_export_with_previous_site_renders_playbook_and_deltas_and_verifies(buil
     site, db, stats_path, _stats, _holes = built
     bal = json.loads((site / "data" / SNAPSHOT / "leaderboard-balanced.json").read_text(encoding="utf-8"))["rows"]
     first = bal[0]
-    # Build a synthetic previous published site from the previous month.
+    # Build a synthetic previous published site from the previous month using real build_repos_index schema ("rated").
     prev_site = tmp_path / "prev-published"
     (prev_site / "projects" / first["owner"].lower() / first["name"].lower()).mkdir(parents=True)
     (prev_site / "projects" / first["owner"].lower() / first["name"].lower() / "index.html").write_text("<html></html>", encoding="utf-8")
@@ -783,7 +845,7 @@ def test_export_with_previous_site_renders_playbook_and_deltas_and_verifies(buil
             "count": 1,
             "repos": {
                 f"{first['owner']}/{first['name']}".lower(): {
-                    "status": "ranked",
+                    "status": "rated",
                     "rank": first["rank"] + 4,
                     "score": round(max(0.0, first["porchlamp"] - 3.5), 2),
                     "tier": "B",

@@ -1810,17 +1810,17 @@ export const PLAYBOOK_ACTION_LABELS = Object.freeze({
   mr_first_rate: "Merge at least 80% of first-time outside pull requests",
   newcomer_issue_supply: "Keep at least 10 open, unassigned newcomer issues active",
   promotion_ladder_documented: "Document how contributors earn maintainer access in GOVERNANCE.md or CONTRIBUTING.md",
-  promotion_ladder_verified: "Publish a maintainer roster linked to documented promotion criteria",
+  promotion_ladder_verified: "Grant merge or review permissions to an outside contributor who previously landed pull requests",
   ai_posture: "Document an AI contribution policy in CONTRIBUTING.md",
-  legal_ip: "Replace the CLA with a DCO or lightweight contribution agreement",
-  elephant_factor: "Spread review and commit ownership across at least 4 active maintainers",
+  legal_ip: "Adopt a Developer Certificate of Origin (DCO) instead of a CLA",
+  elephant_factor: "Spread commit ownership across at least 4 distinct organizations",
   pipeline_defenses: "Harden CI checks, branch protection, and release security practices",
   substantive_review_rate: "Leave substantive human review comments on at least 80% of outside pull requests",
   dx: "Speed up CI feedback and document local development setup clearly",
 });
 export const PLAYBOOK_GAIN_LINE = "+{gain} points (to {score})";
 export const PLAYBOOK_TIER_UPGRADE = ", reaching Tier {tier}";
-export const PLAYBOOK_CEILING_NOTE = "Evidence coverage caps this project at Tier {ceiling} until more parameters reach their minimum sample size.";
+export const PLAYBOOK_CEILING_NOTE = "Evidence coverage caps this project at Tier {ceiling} until more parameters are measured.";
 
 export const DELTA_HEADING = "Change since {date}";
 export const DELTA_RANK_LABEL = "Rank";

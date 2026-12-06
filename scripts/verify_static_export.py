@@ -1877,9 +1877,23 @@ def _black_hole_hooks(detail: dict) -> dict[str, str]:
     return hooks
 
 
+_JS_MAX_SAFE_INT = (1 << 53) - 1
+
+
+def _is_valid_iso_date(value: Any) -> bool:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _signed_js_fixed(value: float, places: int) -> str:
     abs_text = _js_fixed(abs(value), places)
-    if abs_text == f"0.{'0' * places}":
+    zero_text = "0" if places == 0 else f"0.{'0' * places}"
+    if abs_text == zero_text:
         return abs_text
     return f"+{abs_text}" if value > 0 else f"-{abs_text}"
 
@@ -1977,48 +1991,52 @@ def _expected_project_hooks(
             for i, item in enumerate(valid_items):
                 hooks[f"starter_issues.issues.{i}.number"] = str(item["number"])
     if ranked and isinstance(playbook, dict) and isinstance(playbook.get("actions"), list):
+        from porchlamp.serve import report_pages as rp
+
+        known_actions = rp.copy_js_map("PLAYBOOK_ACTION_LABELS")
         valid_actions = [
             a for a in playbook["actions"]
             if isinstance(a, dict)
             and isinstance(a.get("action_key"), str)
+            and a["action_key"] in known_actions
             and isinstance(a.get("gain_points"), (int, float))
             and not isinstance(a.get("gain_points"), bool)
             and math.isfinite(a["gain_points"])
-            and a["gain_points"] > 0
+            and 0.0 < float(a["gain_points"]) <= 100.0
             and isinstance(a.get("projected_score"), (int, float))
             and not isinstance(a.get("projected_score"), bool)
             and math.isfinite(a["projected_score"])
+            and 0.0 <= float(a["projected_score"]) <= 100.0
         ]
         if valid_actions:
             for i, action in enumerate(valid_actions):
                 hooks[f"playbook.actions.{i}.gain_points"] = _js_fixed(float(action["gain_points"]), 2)
-                hooks[f"playbook.actions.{i}.projected_score"] = _js_fixed(float(action["projected_score"]), 2)
+                hooks[f"playbook.actions.{i}.projected_score"] = _js_fixed(abs(float(action["projected_score"])), 2)
                 if isinstance(action.get("projected_tier"), str) and action["projected_tier"].strip():
                     hooks[f"playbook.actions.{i}.projected_tier"] = action["projected_tier"].strip()
             if isinstance(playbook.get("tier_ceiling"), str) and playbook["tier_ceiling"].strip():
                 hooks["playbook.tier_ceiling"] = playbook["tier_ceiling"].strip()
     if ranked and isinstance(snapshot_delta, dict):
-        from porchlamp.serve import project_pages as pp
-
         prev_sid = snapshot_delta.get("previous_snapshot_id")
         prev_rank = snapshot_delta.get("previous_rank")
         rank_delta = snapshot_delta.get("rank_delta")
         score_delta = snapshot_delta.get("score_delta")
         prev_score = snapshot_delta.get("previous_score")
         if (
-            isinstance(prev_sid, str)
-            and re.match(r"^\d{4}-\d{2}-\d{2}", prev_sid)
-            and type(prev_rank) is int and prev_rank > 0
-            and type(rank_delta) is int
-            and isinstance(score_delta, (int, float)) and not isinstance(score_delta, bool) and math.isfinite(score_delta)
-            and isinstance(prev_score, (int, float)) and not isinstance(prev_score, bool) and math.isfinite(prev_score)
+            _is_valid_iso_date(prev_sid)
+            and type(prev_rank) is int and 0 < prev_rank <= _JS_MAX_SAFE_INT
+            and type(rank_delta) is int and abs(rank_delta) <= _JS_MAX_SAFE_INT
+            and isinstance(score_delta, (int, float)) and not isinstance(score_delta, bool)
+            and math.isfinite(score_delta) and abs(float(score_delta)) <= 100.0
+            and isinstance(prev_score, (int, float)) and not isinstance(prev_score, bool)
+            and math.isfinite(prev_score) and 0.0 <= float(prev_score) <= 100.0
         ):
             hooks["delta.previous_snapshot_date"] = _long_date(prev_sid)
             hooks["delta.previous_rank"] = f"{prev_rank:,}"
             if rank_delta != 0:
                 hooks["delta.rank_delta"] = f"{abs(rank_delta):,}"
             hooks["delta.score_delta"] = _signed_js_fixed(float(score_delta), 2)
-            hooks["delta.previous_score"] = _js_fixed(float(prev_score), 2)
+            hooks["delta.previous_score"] = _js_fixed(abs(float(prev_score)), 2)
             r_delta = snapshot_delta.get("reply_hours_delta")
             if (
                 isinstance(r_delta, (int, float))
@@ -2027,7 +2045,7 @@ def _expected_project_hooks(
                 and abs(r_delta) < 1e12
                 and r_delta != 0
             ):
-                hooks["delta.reply_hours_delta"] = pp.reply_time_text(abs(float(r_delta)))
+                hooks["delta.reply_hours_delta"] = _reply_time(abs(float(r_delta)))
     return hooks
 
 
@@ -2114,7 +2132,11 @@ def _verify_stub(
     ledger.equal(f"{rel} reason banner", [html.unescape(b) for b in banner], [_expected_banner(detail, context["floor"], gate_copy, unrated_copy)])
     ledger.equal(f"{rel} says it is not ranked, with the snapshot's date", re.findall(r'<p class="project-lede">(.*?)</p>', main, re.S),
                  [f'{context["lede"]}'.replace("{date}", f'<span data-v="detail.snapshot_date">{_long_date(sid)}</span>')])
-    ledger.equal(f"{rel} prints no rank, answer or rating", [m for m in ("project-answer", "key-facts-card", 'id="rating"', 'id="similar"') if m in main], [])
+    ledger.equal(
+        f"{rel} prints no rank, answer or rating",
+        [m for m in ("project-answer", "key-facts-card", 'id="rating"', 'id="similar"', 'id="playbook"', 'id="changes"') if m in main],
+        [],
+    )
     before = ledger.checked
     _compare_hooks(ledger, rel, page.hooks, _expected_project_hooks(detail, evidence, None, None, None, context["words"], context["labels"]))
     found_bad = _BAD_TEXT.search(_plain(main).replace(key, "").replace(name, ""))

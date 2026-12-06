@@ -43,16 +43,31 @@ function plain(template, values) {
 }
 
 const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})/;
+const ISO_DATE_EXACT = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isValidCalendarYmd(year, month, day) {
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return dt.getUTCFullYear() === year && dt.getUTCMonth() === month - 1 && dt.getUTCDate() === day;
+}
+
+function isValidIsoDate(value) {
+  if (typeof value !== "string") return false;
+  const match = ISO_DATE_EXACT.exec(value);
+  if (!match) return false;
+  return isValidCalendarYmd(Number(match[1]), Number(match[2]), Number(match[3]));
+}
 
 /** "17 April 2026" from an ISO date or timestamp (project_pages.long_date); text that is no date is returned as is. */
 export function longDate(iso) {
   const day = ISO_DAY.exec(String(iso));
   if (!day) return String(iso);
-  const monthIdx = Number(day[2]) - 1;
+  const year = Number(day[1]);
+  const monthNum = Number(day[2]);
   const dayNum = Number(day[3]);
-  const month = copy.MONTHS[monthIdx];
-  if (!month || dayNum < 1 || dayNum > 31) return String(iso);
-  return `${dayNum} ${month} ${Number(day[1])}`;
+  const month = copy.MONTHS[monthNum - 1];
+  if (!month || !isValidCalendarYmd(year, monthNum, dayNum)) return String(iso);
+  return `${dayNum} ${month} ${year}`;
 }
 
 /** "17 April to 14 October 2026"; both years when they differ (project_pages.window_text). */
@@ -689,11 +704,11 @@ function signedFixed2(value) {
 function deltaBlock(rec, mode) {
   const d = rec.snapshot_delta;
   if (!d || typeof d !== "object") return "";
-  if (typeof d.previous_snapshot_id !== "string" || !ISO_DAY.test(d.previous_snapshot_id)) return "";
+  if (!isValidIsoDate(d.previous_snapshot_id)) return "";
   if (!Number.isSafeInteger(d.previous_rank) || d.previous_rank <= 0) return "";
   if (!Number.isSafeInteger(d.rank_delta)) return "";
-  if (typeof d.score_delta !== "number" || !Number.isFinite(d.score_delta) || Math.abs(d.score_delta) >= 1e12) return "";
-  if (typeof d.previous_score !== "number" || !Number.isFinite(d.previous_score) || Math.abs(d.previous_score) >= 1e12) return "";
+  if (typeof d.score_delta !== "number" || !Number.isFinite(d.score_delta) || Math.abs(d.score_delta) > 100) return "";
+  if (typeof d.previous_score !== "number" || !Number.isFinite(d.previous_score) || d.previous_score < 0 || d.previous_score > 100) return "";
   const tag = headings(mode).section;
   const rankVal =
     d.rank_delta > 0
@@ -711,7 +726,7 @@ function deltaBlock(rec, mode) {
           });
   const scoreVal = fill(copy.DELTA_SCORE_VALUE, {
     delta: hook("delta.score_delta", signedFixed2(d.score_delta)),
-    prev: hook("delta.previous_score", d.previous_score.toFixed(2)),
+    prev: hook("delta.previous_score", Math.abs(d.previous_score).toFixed(2)),
   });
   const items = [
     `<div class="delta-fact"><dt>${e(copy.DELTA_RANK_LABEL)}</dt><dd>${rankVal}</dd></div>`,
@@ -751,10 +766,11 @@ function playbookBlock(rec, mode) {
       typeof a.gain_points === "number" &&
       Number.isFinite(a.gain_points) &&
       a.gain_points > 0 &&
-      a.gain_points < 1e12 &&
+      a.gain_points <= 100 &&
       typeof a.projected_score === "number" &&
       Number.isFinite(a.projected_score) &&
-      Math.abs(a.projected_score) < 1e12,
+      a.projected_score >= 0 &&
+      a.projected_score <= 100,
   );
   if (validActions.length === 0) return "";
   const tag = headings(mode).section;
@@ -763,7 +779,7 @@ function playbookBlock(rec, mode) {
       const label = copy.PLAYBOOK_ACTION_LABELS[a.action_key];
       const gainText = fill(copy.PLAYBOOK_GAIN_LINE, {
         gain: hook(`playbook.actions.${i}.gain_points`, a.gain_points.toFixed(2)),
-        score: hook(`playbook.actions.${i}.projected_score`, a.projected_score.toFixed(2)),
+        score: hook(`playbook.actions.${i}.projected_score`, Math.abs(a.projected_score).toFixed(2)),
       });
       const tierText =
         typeof a.projected_tier === "string" && a.projected_tier.trim()
@@ -771,7 +787,7 @@ function playbookBlock(rec, mode) {
           : "";
       return (
         `<li class="playbook-item">` +
-        `<span class="playbook-action">${e(label)}</span>` +
+        `<span class="playbook-action">${e(label)}</span> ` +
         `<span class="playbook-gain">${gainText}${tierText}</span>` +
         `</li>`
       );
