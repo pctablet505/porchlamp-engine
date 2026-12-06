@@ -52,8 +52,9 @@ const replies = {
           license: { spdx_id: 'MIT' } },
   tree: { truncated: false, tree: [{ path: 'go.mod', type: 'blob' }, { path: 'LICENSE', type: 'blob' }] },
   commits: [{ author: { login: 'alice', type: 'User' }, commit: { author: { email: 'alice@example.com' } } }],
-  pulls: [{ number: 12, created_at: iso(20), closed_at: iso(10), merged_at: iso(10), updated_at: iso(10),
+  pulls: [{ number: 12, state: 'closed', draft: false, created_at: iso(20), closed_at: iso(19), merged_at: iso(19), updated_at: iso(19),
             author_association: 'CONTRIBUTOR', user: { login: 'bob', type: 'User' } }],
+  timeline: [{ event: 'reviewed', author_association: 'MEMBER', user: { login: 'maint', type: 'User' }, submitted_at: iso(19.5) }],
 };
 win.fetch = async (input, init) => {
   const url = String(input && input.url ? input.url : input);
@@ -63,7 +64,8 @@ win.fetch = async (input, init) => {
   seen.push({ url: resolved.href, credentials: init && init.credentials, referrerPolicy: init && init.referrerPolicy });
   const p = resolved.pathname;
   const route = p === '/rate_limit' ? 'rate_limit' : p.includes('/git/trees/') ? 'tree'
-    : p.endsWith('/commits') ? 'commits' : p.endsWith('/pulls') ? 'pulls' : 'repo';
+    : p.endsWith('/commits') ? 'commits' : p.endsWith('/pulls') ? 'pulls'
+    : p.endsWith('/timeline') ? 'timeline' : 'repo';
   return new win.Response(JSON.stringify(replies[route]), { status: 200, headers: { 'content-type': 'application/json' } });
 };
 """
@@ -159,6 +161,33 @@ return {
 """
 
 
+_REPLY_SAMPLE_FLOW = (
+    _OPEN_PANEL
+    + _FAKE_GITHUB
+    + """
+btn.click();
+const sampleBtn = await until(() => doc.querySelector('.drawer [data-live-reply-sample]'), 15000);
+if (!sampleBtn) return { missing: 'the reply-sample button', seen };
+const seenBeforeSample = seen.length;
+sampleBtn.focus();
+sampleBtn.click();
+const resultBox = await until(() => doc.querySelector('.drawer [data-live-reply-result]'), 15000);
+if (!resultBox) return { missing: 'the reply-sample result', seen };
+await sleep(200);
+const drawer = doc.querySelector('.drawer');
+return {
+  seenBeforeSample,
+  seen,
+  resultText: resultBox.textContent,
+  announcement: doc.getElementById('app-live-region').textContent,
+  focusInRegion: Boolean(doc.activeElement && doc.activeElement.closest('[data-live-check-region]')),
+  scrollWidth: drawer.scrollWidth,
+  clientWidth: drawer.clientWidth,
+};
+"""
+)
+
+
 @pytest.fixture(scope="module")
 def measured(tmp_path_factory):
     if ui_browser.find_chrome() is None:
@@ -177,6 +206,7 @@ def measured(tmp_path_factory):
     cases = [
         {"name": "flow-phone", "path": MISSING_PATH, **PHONE, "script": _CHECK_FLOW % same_name},
         {"name": "flow-desktop", "path": MISSING_PATH, **DESKTOP, "script": _CHECK_FLOW % same_name},
+        {"name": "reply-sample-phone", "path": MISSING_PATH, **PHONE, "script": _REPLY_SAMPLE_FLOW % same_name},
         {"name": "rate-limited", "path": MISSING_PATH, **PHONE, "script": _RATE_LIMITED % {**same_name, "remaining": 0}},
         {"name": "csp", "path": "./", **DESKTOP, "script": _CSP_ENFORCED},
         {"name": "lookup", "path": f"./?q={MISSING.replace('/', '%2F')}", **DESKTOP, "script": _SEARCH_LOOKUP},
@@ -264,4 +294,18 @@ def test_a_differently_cased_or_git_suffixed_in_snapshot_repo_loads_its_snapshot
     assert got["hasComposite"], got
     assert not got["hasLivePanel"], got
     assert got["address"] == "/projects/bulk/repo-0133/", got  # the old ?repo= link now names the panel's address
+
+
+def test_opt_in_reply_sample_runs_on_click_fits_phone_and_keeps_focus(measured):
+    got = measured["reply-sample-phone"]
+    assert "missing" not in got, got
+    assert got["seenBeforeSample"] == 5, got
+    paths = [entry["url"].split("api.github.com", 1)[1].split("?", 1)[0] for entry in got["seen"][5:]]
+    assert paths == ["/rate_limit", f"/repos/{MISSING}/issues/12/timeline"], paths
+    assert all(e["credentials"] == "omit" and e["referrerPolicy"] == "no-referrer" for e in got["seen"]), got["seen"]
+    assert "Not a Porchlamp score" in got["resultText"] or "not a Porchlamp score" in got["resultText"], got["resultText"]
+    assert "12 hours" in got["resultText"] and "1 merged" in got["resultText"], got["resultText"]
+    assert got["announcement"] == "Live reply sample done: read 1 outside pull request.", got
+    assert got["focusInRegion"], got
+    assert got["scrollWidth"] <= got["clientWidth"], got
 

@@ -648,6 +648,53 @@ export function liveCheckAnnouncement(outcome) {
   }
   return `Live check done: ${passed} of ${run.length} checks pass.`;
 }
+export const LIVE_REPLY_HEADING = "Recent pull request replies";
+export const LIVE_REPLY_BUTTON_LABEL = "Sample recent PR replies";
+export const LIVE_REPLY_LOADING_TEXT = "Reading recent pull request timelines\u2026";
+export const LIVE_REPLY_DISCLAIMER =
+  "Sample of recent outside pull requests from GitHub. This is not a Porchlamp score or a full 180-day measurement.";
+export const LIVE_REPLY_NO_REPLIES = "No human replies in sample";
+const LIVE_REPLY_TOO_RECENT = "None old enough (under 14 days)";
+export const LIVE_REPLY_FACT_LABELS = Object.freeze({
+  sampled: "Outside PRs read",
+  median: "Median first reply",
+  noReply14d: "No reply in 14 days",
+  status: "Outcomes",
+});
+export function liveReplyNoteText(count, available) {
+  const prNoun = count === 1 ? "outside pull request timeline" : "outside pull request timelines";
+  const reqNoun = count === 1 ? "request" : "requests";
+  const scope = available > count ? ` (newest ${count} of ${available} found)` : "";
+  return `Reads up to ${count} recent ${prNoun}${scope} directly from GitHub: ${count} of your 60 hourly ${reqNoun} (plus a free allowance check). Nothing is sent to Porchlamp.`;
+}
+export function liveReplySampledValue(sampled, available, partial) {
+  if (partial) return `${sampled} of ${available} (allowance limit)`;
+  if (available > sampled) return `${sampled} of ${available} recent`;
+  return String(sampled);
+}
+export function liveReplyNoReply14dValue(count, eligible, pct) {
+  if (!eligible) return LIVE_REPLY_TOO_RECENT;
+  return `${count} of ${eligible} (${pct})`;
+}
+export function liveReplyStatusValue({ merged = 0, answeredOpen = 0, silent = 0, closed = 0 } = {}) {
+  const parts = [];
+  if (merged > 0) parts.push(`${merged} merged`);
+  if (answeredOpen > 0) parts.push(`${answeredOpen} answered`);
+  if (silent > 0) parts.push(`${silent} waiting`);
+  if (closed > 0) parts.push(`${closed} closed`);
+  return parts.length ? parts.join(", ") : MISSING_VALUE;
+}
+export function liveReplyFootText(isoTime, requests, partial) {
+  const when = typeof isoTime === "string" && isoTime.length >= 16 ? `${isoTime.slice(0, 10)} ${isoTime.slice(11, 16)} UTC` : MISSING_VALUE;
+  const reqNoun = requests === 1 ? "request" : "requests";
+  const base = `Sampled ${when}, spending ${requests} of your hourly ${reqNoun} to api.github.com (plus a free allowance check).`;
+  return partial ? `${base} Stopped early when your hourly GitHub allowance ran out.` : base;
+}
+export function liveReplyAnnouncement(outcome) {
+  if (!outcome || !outcome.ok) return liveErrorText(outcome && outcome.error);
+  const r = outcome.result;
+  return `Live reply sample done: read ${r.sampled} outside pull ${r.sampled === 1 ? "request" : "requests"}.`;
+}
 export function drawerErrorText(endpoint, status, detail) {
   const base = `Could not load evidence from ${endpoint} (status ${status}).`;
   return detail ? `${base} ${appendSentence(detail)}` : base;

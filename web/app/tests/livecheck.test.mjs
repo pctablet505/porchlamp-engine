@@ -38,8 +38,16 @@ import {
   treeFactsFrom,
   commitFactsFrom,
   pullFactsFrom,
+  samplePullsFrom,
   runLiveCheck,
 } from "../livecheck.js";
+import {
+  LIVE_REPLY_SAMPLE_LIMIT,
+  selectOutsidePulls,
+  evaluateSampledPull,
+  summarizeReplySample,
+  runLiveReplySample,
+} from "../lookup.js";
 import { renderNotInSnapshot } from "../components/livepanel.js";
 import { escapeHtml } from "../escape.js";
 import { renderFilteredEmpty } from "../views/leaderboard.js";
@@ -819,4 +827,180 @@ test("renderFilteredEmpty: a search that is a repository name offers to look it 
   for (const query of ["widget", "", "a/b/c", "\"><x/y", "acme /widget"]) {
     assert.ok(!renderFilteredEmpty(query, "", "notranked", "ranked").includes("data-owner="), query);
   }
+});
+
+// --------------------------------------------------------------------- //
+// Opt-in live reply sample (lookup.js::runLiveReplySample + livepanel.js)
+// --------------------------------------------------------------------- //
+
+test("samplePullsFrom & selectOutsidePulls: filter drafts, bots, maintainers, ghosts, duplicates, and cap at LIVE_REPLY_SAMPLE_LIMIT", () => {
+  const raw = [
+    { number: 1, state: "open", draft: false, created_at: daysAgo(20), closed_at: null, merged_at: null, author_association: "CONTRIBUTOR", user: { login: "alice", type: "User" } },
+    { number: 1, state: "open", draft: false, created_at: daysAgo(20), closed_at: null, merged_at: null, author_association: "CONTRIBUTOR", user: { login: "alice", type: "User" } },
+    { number: 2, state: "open", draft: true, created_at: daysAgo(20), closed_at: null, merged_at: null, author_association: "NONE", user: { login: "bob", type: "User" } },
+    { number: 3, state: "closed", draft: false, created_at: daysAgo(20), closed_at: daysAgo(19), merged_at: daysAgo(19), author_association: "MEMBER", user: { login: "maint", type: "User" } },
+    { number: 4, state: "open", draft: false, created_at: daysAgo(20), closed_at: null, merged_at: null, author_association: "NONE", user: { login: "dependabot[bot]", type: "Bot" } },
+    { number: 5, state: "open", draft: false, created_at: daysAgo(20), closed_at: null, merged_at: null, author_association: "NONE", user: null },
+    { number: 6, state: "open", draft: false, created_at: "not-a-date", closed_at: null, merged_at: null, author_association: "NONE", user: { login: "carol", type: "User" } },
+    ...Array.from({ length: 18 }, (_, i) => ({
+      number: 100 + i, state: "open", draft: false, created_at: daysAgo(2 + i), closed_at: null, merged_at: null,
+      author_association: "FIRST_TIME_CONTRIBUTOR", user: { login: `ext${i}`, type: "User" },
+    })),
+  ];
+  const pulls = samplePullsFrom({ ok: true, data: raw });
+  const { selected, available } = selectOutsidePulls(pulls);
+  assert.equal(available, 19);
+  assert.equal(selected.length, LIVE_REPLY_SAMPLE_LIMIT);
+  assert.equal(selected[0].number, 1);
+  assert.deepEqual(samplePullsFrom({ ok: false, error: { kind: "timeout" } }), []);
+});
+
+test("evaluateSampledPull & summarizeReplySample: median reply, 14d no-reply share, ready_for_review shift, and early self-close exclusion", () => {
+  const nowMs = NOW.getTime();
+  const hoursBefore = (h) => new Date(nowMs - h * 3600 * 1000).toISOString();
+  // PR 1: opened 20d ago, maintainer reviewed after 4h, merged -> answered (4h), eligible14d=true, noReply14d=false.
+  const r1 = evaluateSampledPull(
+    { number: 1, state: "closed", draft: false, createdAt: daysAgo(20), closedAt: daysAgo(19), mergedAt: daysAgo(19), association: "CONTRIBUTOR", login: "ext1", type: "User" },
+    [{ event: "reviewed", author_association: "MEMBER", user: { login: "maint", type: "User" }, submitted_at: hoursBefore(20 * 24 - 4) }],
+    nowMs,
+  );
+  assert.equal(r1.status, "merged");
+  assert.equal(Math.round(r1.answerHours), 4);
+  assert.equal(r1.eligible14d, true);
+  assert.equal(r1.noReply14d, false);
+
+  // PR 2: opened 20d ago, still open with only a bot comment -> silent, eligible14d=true, noReply14d=true.
+  const r2 = evaluateSampledPull(
+    { number: 2, state: "open", draft: false, createdAt: daysAgo(20), closedAt: "", mergedAt: "", association: "NONE", login: "ext2", type: "User" },
+    [{ event: "commented", author_association: "MEMBER", user: { login: "codecov", type: "Bot" }, created_at: hoursBefore(20 * 24 - 1), body: "a".repeat(80) }],
+    nowMs,
+  );
+  assert.equal(r2.status, "silent");
+  assert.equal(r2.answerHours, null);
+  assert.equal(r2.eligible14d, true);
+  assert.equal(r2.noReply14d, true);
+
+  // PR 3: opened 20d ago, author closed after 2d with no reply -> excluded from 14d denominator.
+  const r3 = evaluateSampledPull(
+    { number: 3, state: "closed", draft: false, createdAt: daysAgo(20), closedAt: daysAgo(18), mergedAt: "", association: "NONE", login: "ext3", type: "User" },
+    [{ event: "closed", actor: { login: "ext3", type: "User" }, created_at: daysAgo(18) }],
+    nowMs,
+  );
+  assert.equal(r3.status, "left");
+  assert.equal(r3.eligible14d, false);
+
+  // PR 4: opened 20d ago as draft, marked ready_for_review 3d ago, maintainer substantive comment 12h after ready -> not 14d eligible yet!
+  const r4 = evaluateSampledPull(
+    { number: 4, state: "open", draft: false, createdAt: daysAgo(20), closedAt: "", mergedAt: "", association: "NONE", login: "ext4", type: "User" },
+    [
+      { event: "ready_for_review", created_at: daysAgo(3) },
+      { event: "commented", author_association: "OWNER", user: { login: "boss", type: "User" }, created_at: hoursBefore(3 * 24 - 12), body: "Thanks for the fix, looks solid once we add a test case." },
+    ],
+    nowMs,
+  );
+  assert.equal(r4.status, "answered");
+  assert.equal(Math.round(r4.answerHours), 12);
+  assert.equal(r4.eligible14d, false);
+
+  const summary = summarizeReplySample([r1, r2, r3, r4], { available: 4, requests: 4, partial: false, checkedAt: NOW.toISOString() });
+  assert.equal(summary.sampled, 4);
+  assert.equal(summary.merged, 1);
+  assert.equal(summary.answeredOpen, 1);
+  assert.equal(summary.silent, 1);
+  assert.equal(summary.noReply14dEligible, 2);
+  assert.equal(summary.noReply14dCount, 1);
+  assert.equal(Math.round(summary.medianReplyHours), 8); // median(4, 12)
+});
+
+test("runLiveReplySample: respects invalid slugs, empty PRs, quota guard, partial allowance, and no-credentials fetch", async () => {
+  const calls = [];
+  const makePulls = (n) => Array.from({ length: n }, (_, i) => ({
+    number: i + 1, state: "open", draft: false, createdAt: daysAgo(20), closedAt: "", mergedAt: "",
+    association: "NONE", login: `u${i}`, type: "User",
+  }));
+  const fetchMock = ({ remaining = 60, timelines = {} } = {}) => async (url, init) => {
+    calls.push({ url, init });
+    const p = new URL(url).pathname;
+    if (p === "/rate_limit") return reply({ resources: { core: { remaining, reset: 1792080404 } } });
+    const m = p.match(/\/issues\/(\d+)\/timeline$/);
+    if (m) {
+      const handler = timelines[Number(m[1])];
+      if (handler) return handler();
+      return reply([]);
+    }
+    return reply({}, { status: 404 });
+  };
+
+  assert.deepEqual(await runLiveReplySample("acme", "../bad", makePulls(2), { fetchImpl: fetchMock(), now: NOW }), { ok: false, error: { kind: "invalid" } });
+  assert.equal(calls.length, 0);
+
+  const empty = await runLiveReplySample("acme", "widget", [], { fetchImpl: fetchMock(), now: NOW });
+  assert.equal(empty.ok, true);
+  assert.equal(empty.result.sampled, 0);
+  assert.equal(calls.length, 0);
+
+  const zeroQuota = await runLiveReplySample("acme", "widget", makePulls(3), { fetchImpl: fetchMock({ remaining: 0 }), now: NOW });
+  assert.deepEqual(zeroQuota, { ok: false, error: { kind: "rate_limited", resetAt: 1792080404 } });
+  assert.equal(calls.length, 1);
+
+  calls.length = 0;
+  const partial = await runLiveReplySample("acme", "widget", makePulls(6), { fetchImpl: fetchMock({ remaining: 2 }), now: NOW });
+  assert.equal(partial.ok, true);
+  assert.equal(partial.result.sampled, 2);
+  assert.equal(partial.result.available, 6);
+  assert.equal(partial.result.partial, true);
+  assert.equal(partial.result.requests, 2);
+  assert.equal(calls.length, 3);
+  for (const c of calls) {
+    assert.equal(c.init.credentials, "omit");
+    assert.equal(c.init.referrerPolicy, "no-referrer");
+  }
+});
+
+test("only the reply-sample button runs a reply sample: app.js calls runLiveReplySample once, from [data-live-reply-sample]", () => {
+  const app = source("app.js");
+  assert.equal(app.match(/\brunLiveReplySample\(/g).length, 1);
+  assert.match(app, /function startLiveReplySample\((\w+)\) \{[\s\S]*?runLiveReplySample\(target\.owner, target\.name,/);
+  const calls = [...app.matchAll(/(?<!function )\bstartLiveReplySample\(([^)]*)\)/g)].map((m) => m[1]);
+  assert.deepEqual(calls, ["liveReplyBtn.dataset.liveReplySample"]);
+  assert.match(app, /const liveReplyBtn = evt\.target\.closest\("\[data-live-reply-sample\]"\);/);
+  for (const file of ["state.js", "views/drawer.js", "views/leaderboard.js", "components/livepanel.js", "copy.js"]) {
+    assert.ok(!/\brunLiveReplySample\(/.test(source(file)), `${file} must not run a reply sample`);
+  }
+});
+
+test("livepanel & state: opt-in reply sample renders button, loading, result, and error states without mutating state", () => {
+  const pulls = [{
+    number: 7, state: "open", draft: false, createdAt: daysAgo(20), closedAt: "", mergedAt: "",
+    association: "CONTRIBUTOR", login: "ext", type: "User",
+  }];
+  const checkDone = { ok: true, result: { ...okOutcome().result, recentPulls: pulls } };
+  const s0 = reduce(defaultState(), { type: "LIVE_CHECK_DONE", key: "acme/widget", outcome: checkDone });
+  const beforeHtml = renderNotInSnapshot(s0, "acme/widget");
+  assert.ok(beforeHtml.includes('data-live-reply-sample="acme/widget"'));
+  assert.ok(beforeHtml.includes(copy.LIVE_REPLY_BUTTON_LABEL));
+
+  const s1 = reduce(s0, { type: "LIVE_REPLY_LOADING", key: "acme/widget", canonicalKey: "Acme/Widget" });
+  assert.deepEqual(s0.liveReplyByKey, {}, "reducer does not mutate");
+  assert.equal(s1.liveReplyByKey["Acme/Widget"].status, "loading");
+  assert.ok(renderNotInSnapshot(s1, "acme/widget").includes(copy.LIVE_REPLY_LOADING_TEXT));
+
+  const replyDone = {
+    ok: true,
+    result: {
+      sampled: 5, available: 5, answered: 4, merged: 3, answeredOpen: 1, silent: 1, closed: 0,
+      medianReplyHours: 6.5, noReply14dCount: 1, noReply14dEligible: 4, requests: 5, partial: false, checkedAt: NOW.toISOString(),
+    },
+  };
+  const s2 = reduce(s1, { type: "LIVE_REPLY_DONE", key: "acme/widget", canonicalKey: "Acme/Widget", outcome: replyDone });
+  const doneHtml = renderNotInSnapshot(s2, "acme/widget");
+  assert.ok(doneHtml.includes('data-live-reply-result="true"'));
+  assert.ok(doneHtml.includes(copy.LIVE_REPLY_DISCLAIMER));
+  assert.ok(doneHtml.includes("6.5 hours"));
+  assert.ok(doneHtml.includes("1 of 4 (25%)"));
+  assert.ok(doneHtml.includes("3 merged, 1 answered, 1 waiting"));
+
+  const sErr = reduce(s1, { type: "LIVE_REPLY_DONE", key: "acme/widget", outcome: { ok: false, error: { kind: "network" } } });
+  const errHtml = renderNotInSnapshot(sErr, "acme/widget");
+  assert.ok(errHtml.includes('role="alert"') && errHtml.includes('data-live-reply-sample="acme/widget"'));
 });
