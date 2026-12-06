@@ -1469,6 +1469,8 @@ def _page_kinds(site: Path, snapshot_id: str) -> dict[str, dict]:
             pages[rel] = {"nav": "first-pull-requests", "kind": "first_pull_requests"}
         elif rel == "lookup/index.html":
             pages[rel] = {"nav": "lookup", "kind": "lookup"}
+        elif rel == "issues/index.html":
+            pages[rel] = {"nav": None, "kind": "issues"}
         elif rel == "check/index.html":
             continue  # the /check/ stub has no chrome: verify_projects checks it
         else:
@@ -1878,7 +1880,7 @@ def _black_hole_hooks(detail: dict) -> dict[str, str]:
 def _expected_project_hooks(
     detail: dict, evidence: Optional[list[dict]], standings: Optional[dict[str, tuple[Optional[int], int, Optional[str]]]],
     similar: Optional[list[dict]], answer: Optional[str], words: dict[str, Any], labels: dict[str, dict[str, str]],
-    *, mode: str = "page",
+    *, mode: str = "page", starter_issues: Optional[dict] = None,
 ) -> dict[str, str]:
     """Every value the project view (``views/project.js``) prints for a record (a ``data-v`` hook), as it formats it, from
     the API's own record and evidence and, for a ranked project, its lens standings (``(rank, total, reason)`` per
@@ -1955,6 +1957,10 @@ def _expected_project_hooks(
             hooks[f"detail.persona_composites.{lens}.porchlamp"] = _js_fixed(composites[lens]["porchlamp"], 2)
     for i, row in enumerate(similar or []):
         hooks[f"similar.{i}.rank"] = f"{row['rank']:,}"
+    if starter_issues and starter_issues.get("issues"):
+        hooks["starter_issues.open_count"] = f"{int(starter_issues.get('open_count') or len(starter_issues['issues'])):,}"
+        for i, item in enumerate(starter_issues["issues"]):
+            hooks[f"starter_issues.issues.{i}.number"] = str(int(item["number"]))
     return hooks
 
 
@@ -2164,6 +2170,13 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
                 ledger.errors.append(f"project page {directory}/ was published before and the snapshot holds the project, "
                                      "but the export has no page for it")
 
+    issues_by_repo: dict[tuple[str, str], dict] = {}
+    issues_file = site / "data" / sid / "issues.json"
+    if issues_file.is_file():
+        for entry in json.loads(issues_file.read_text(encoding="utf-8")).get("repos") or ():
+            if entry.get("owner") and entry.get("name") and entry.get("issues"):
+                issues_by_repo[(entry["owner"], entry["name"])] = entry
+
     titles, canonicals, descriptions, hooks_checked = [], [], [], 0
     for (owner, name), (detail, evidence) in records.items():
         rel = f"projects/{owner.lower()}/{name.lower()}/index.html"
@@ -2221,7 +2234,13 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
         near = sorted((q for q in by_eco[detail["ecosystem"]] if q != here), key=lambda q: (abs(q - here), q))[:5]
         similar = [ranked[q] for q in sorted(near)]
         before = ledger.checked
-        _compare_hooks(ledger, who, page.hooks, _expected_project_hooks(detail, evidence, standings, similar, answer, words, labels))
+        _compare_hooks(
+            ledger, who, page.hooks,
+            _expected_project_hooks(
+                detail, evidence, standings, similar, answer, words, labels,
+                starter_issues=issues_by_repo.get((owner, name)),
+            ),
+        )
         hooks_checked += ledger.checked - before
         found_bad = _BAD_TEXT.search(_plain(main).replace(key, "").replace(name, ""))  # a project may be called "null"
         if found_bad:
@@ -2399,6 +2418,7 @@ def verify_home(db: Path, site: Path, *, report: Optional[dict], log=print) -> d
                 first_pull_requests=(site / "first-pull-requests" / "index.html").is_file(),
                 latest_pointer=(site / "data" / "latest.json").is_file(),
                 repos_index=(site / "data" / sid / "repos-index.json").is_file(),
+                issues_page=(site / "issues" / "index.html").is_file(),
             ),
         ),
         ("feed.xml", hp.feed_xml(facts)),
@@ -2818,6 +2838,24 @@ def _verify_hub_extras(
         for slug in sorted(set(got_repos) & set(want_repos)):
             ledger.equal(f"repos-index.json {slug}", got_repos[slug], want_repos[slug])
 
+    issues_path = site / "data" / sid / "issues.json"
+    issues_html_path = site / "issues" / "index.html"
+    ledger.equal("issues.json exists", issues_path.is_file(), True)
+    ledger.equal("issues/index.html exists", issues_html_path.is_file(), True)
+    if issues_path.is_file():
+        issues_doc = json.loads(issues_path.read_text(encoding="utf-8"))
+        issue_repos = issues_doc.get("repos") if isinstance(issues_doc.get("repos"), list) else []
+        ledger.equal("issues.json snapshot_id", issues_doc.get("snapshot_id"), sid)
+        ledger.equal("issues.json repo_count", issues_doc.get("repo_count"), len(issue_repos))
+        ledger.equal("issues.json issue_count", issues_doc.get("issue_count"), sum(int(r.get("open_count") or 0) for r in issue_repos))
+        if issues_html_path.is_file():
+            issues_html = issues_html_path.read_text(encoding="utf-8")
+            ledger.equal("issues/index.html renders issues view", 'data-issues-page="true"' in issues_html, True)
+            if issue_repos:
+                issues_hooks = dict(read_page(_report_main(issues_html) or "").hooks)
+                ledger.equal("issues/index.html repo_count hook", issues_hooks.get("issues.repo_count"), f"{len(issue_repos):,}")
+                ledger.equal("issues/index.html issue_count hook", issues_hooks.get("issues.issue_count"), f"{issues_doc['issue_count']:,}")
+
     latest_ptr = site / "data" / "latest.json"
     if latest_ptr.is_file():
         ptr = json.loads(latest_ptr.read_text(encoding="utf-8"))
@@ -2827,6 +2865,7 @@ def _verify_hub_extras(
             "snapshot": f"/data/{sid}/snapshot.json",
             "methodology": f"/data/{sid}/methodology.json",
             "hubs": f"/data/{sid}/hubs.json",
+            "issues": f"/data/{sid}/issues.json",
             "repos_index": f"/data/{sid}/repos-index.json",
         }
         if report is not None:

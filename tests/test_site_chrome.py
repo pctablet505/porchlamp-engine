@@ -85,6 +85,7 @@ def _pages(site: Path) -> dict[str, Page]:
     for path in sorted(site.glob("projects/*/*/index.html")):
         pages[path.relative_to(site).as_posix()] = Page(nowhere, "project")
     pages["lookup/index.html"] = Page(json.dumps({"nav": "lookup"}), "lookup")
+    pages["issues/index.html"] = Page(nowhere, "issues")
     # /check/ is a stub with no chrome (verify_projects checks it)
     on_disk = ({path.relative_to(site).as_posix() for path in site.rglob("index.html")} - {"check/index.html"}) | {"404.html"}
     assert on_disk == set(pages), f"unclassified: {sorted(on_disk - set(pages))}; missing: {sorted(set(pages) - on_disk)}"
@@ -199,7 +200,7 @@ def chrome_problems(root: Path, pages: dict[str, Page], expected: dict[str, dict
 def test_every_page_carries_the_header_nav_and_footer_chrome_js_draws(built, tmp_path):
     site = built[0]
     pages = _pages(site)
-    assert len(pages) > 300 and {page.scripts for page in pages.values()} == {"app", "lookup", "page", "project"}
+    assert len(pages) > 300 and {page.scripts for page in pages.values()} == {"app", "issues", "lookup", "page", "project"}
     expected = _expected_chrome(site, pages, tmp_path)
     lists = {page.chrome for page in pages.values() if '"address"' in page.chrome}  # a list view at one of its addresses
     assert {json.loads(spec)["view"] for spec in lists} == {"ranked", "notranked"}  # the leaderboard's and the not-ranked view's

@@ -6,13 +6,21 @@ methodology cutoffs, and ``report_pages.Facts``. Nothing is typed by hand or est
 """
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timezone
+from pathlib import Path
 from statistics import median
 from typing import Any
 
+from porchlamp.collect import labels as gfi_labels
 from porchlamp.core.pipeline import DISPLAY_UNRATED_GATE_REASONS
+from porchlamp.serve import report_pages
 from porchlamp.serve.project_pages import percent_text, project_path, reply_time_text
 from porchlamp.serve.report_pages import ECOSYSTEM_NAMES, ECOSYSTEM_SLUGS, SITE, fmt_int, pct0, pct1
+
+#: Public path of the Good First Issues finder page.
+ISSUES_PATH = "/issues/"
 
 #: Shields.io Endpoint Schema v1 badge colors by Porchlamp tier.
 TIER_COLORS: Mapping[str, str] = {
@@ -348,6 +356,118 @@ def build_repos_index(
     }
 
 
+def _parse_iso_dt(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def build_starter_issues(
+    data_dir: Path | None,
+    boards: Mapping[str, Mapping[str, Any]],
+    *,
+    snapshot_id: str,
+    as_of: str,
+    min_n: int = 10,
+    max_per_repo: int = 8,
+) -> dict[str, Any]:
+    """Export open, unassigned newcomer issues from ``raw/gfi/`` envelopes for ranked repositories."""
+    gfi_dir = data_dir / "raw" / "gfi" if data_dir is not None else None
+    if gfi_dir is None or not gfi_dir.is_dir():
+        return {"snapshot_id": snapshot_id, "repo_count": 0, "issue_count": 0, "repos": []}
+
+    fallback_as_of = _parse_iso_dt(as_of)
+    repos: list[dict[str, Any]] = []
+    for row in (boards.get("balanced") or {}).get("rows") or ():
+        owner = str(row["owner"])
+        name = str(row["name"])
+        env_path = gfi_dir / f"{owner}__{name}.json"
+        if not env_path.is_file():
+            continue
+        try:
+            envelope = json.loads(env_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(envelope, Mapping):
+            continue
+        parsed = gfi_labels.parse_gfi_envelope(envelope.get("data"))
+        if parsed is None or not parsed.issues or not parsed.labels_matched:
+            continue
+        anchor = _parse_iso_dt(envelope.get("fetched_at")) or fallback_as_of
+        if anchor is None:
+            continue
+        kept = gfi_labels.filter_gfi_issues(parsed.issues, parsed.labels_matched, anchor)
+        if not kept:
+            continue
+        kept.sort(
+            key=lambda item: (_parse_iso_dt(item.get("updated_at")) or datetime.min.replace(tzinfo=timezone.utc), int(item["number"])),
+            reverse=True,
+        )
+        matched_lower = {lb.lower() for lb in parsed.labels_matched if isinstance(lb, str)}
+        shaped_issues: list[dict[str, Any]] = []
+        for item in kept[:max_per_repo]:
+            issue_labels = [
+                lb for lb in (item.get("labels") or ())
+                if isinstance(lb, str) and lb.lower() in matched_lower
+            ][:4]
+            shaped: dict[str, Any] = {
+                "number": int(item["number"]),
+                "updated_at": str(item.get("updated_at") or ""),
+                "labels": issue_labels,
+            }
+            title = item.get("title")
+            if isinstance(title, str) and title.strip():
+                shaped["title"] = title.strip()[:160]
+            shaped_issues.append(shaped)
+        entry: dict[str, Any] = {
+            "owner": owner,
+            "name": name,
+            "eco": row.get("ecosystem"),
+            "rank": int(row["rank"]),
+            "tier": row.get("tier"),
+            "open_count": len(kept),
+            "labels_matched": [lb for lb in parsed.labels_matched if isinstance(lb, str)][:6],
+            "issues": shaped_issues,
+        }
+        if row.get("tier_ceiling"):
+            entry["tier_ceiling"] = row["tier_ceiling"]
+        hrs = row.get("first_reply_hours")
+        reply_n = row.get("first_reply_n")
+        if _is_num(hrs) and _is_int(reply_n) and reply_n >= min_n:
+            entry["reply_h"] = round(float(hrs), 4)
+            entry["reply_n"] = int(reply_n)
+        share = row.get("no_reply_14d_share")
+        no_reply_n = row.get("no_reply_14d_n")
+        if _is_num(share) and _is_int(no_reply_n) and no_reply_n >= min_n:
+            entry["no_reply_share"] = round(float(share), 4)
+            entry["no_reply_n"] = int(no_reply_n)
+        repos.append(entry)
+
+    return {
+        "snapshot_id": snapshot_id,
+        "repo_count": len(repos),
+        "issue_count": sum(r["open_count"] for r in repos),
+        "repos": repos,
+    }
+
+
+def issues_page() -> str:
+    """The Good First Issues finder page, for ``web/prerender.mjs`` to draw chrome and view into."""
+    title = f"{report_pages.copy_js_string('ISSUES_H1')} | Porchlamp"
+    description = report_pages.copy_js_string("ISSUES_LEDE")
+    canonical = f"{SITE}{ISSUES_PATH}"
+    return report_pages.app_page(
+        title=title,
+        description=description,
+        head=report_pages._article_head(title=title, description=description, canonical=canonical, og_type="website"),
+        scripts=report_pages.PAGE_SCRIPTS["issues"][1:],
+    )
+
+
 def latest_pointer(snapshot: Mapping[str, Any], manifest: Mapping[str, Any]) -> dict[str, Any]:
     """Stable ``/data/latest.json`` pointer mapping clients to the active snapshot directory without duplicating heavy blobs."""
     sid = snapshot["snapshot_id"]
@@ -363,6 +483,7 @@ def latest_pointer(snapshot: Mapping[str, Any], manifest: Mapping[str, Any]) -> 
             "methodology": f"{base}/methodology.json",
             "report": f"{base}/report.json",
             "hubs": f"{base}/hubs.json",
+            "issues": f"{base}/issues.json",
             "first_pull_requests": f"{base}/first-pull-requests.json",
             "repos_index": f"{base}/repos-index.json",
             "repos_bucket": f"{base}/repos/{{bucket}}.json",
@@ -431,7 +552,7 @@ def render_contrib_list(
             f"- [{ECOSYSTEM_NAMES[eco]}]({base}/{slug}/): [first-timers]({base}/{slug}/first-timers/) · [fastest replies]({base}/{slug}/fastest-replies/)"
             for eco, slug in ECOSYSTEM_SLUGS.items()
         ),
-        f"- All languages: [first-timers]({base}/first-timers/) · [fastest replies]({base}/fastest-replies/) · [first pull requests report]({base}/first-pull-requests/)",
+        f"- All languages: [first-timers]({base}/first-timers/) · [fastest replies]({base}/fastest-replies/) · [good first issues]({base}/issues/) · [first pull requests report]({base}/first-pull-requests/)",
         "",
         f"## Top {top_overall} overall",
         "",

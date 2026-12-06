@@ -47,6 +47,7 @@ import { descriptionForState, listRows, renderPrerenderedBoard, renderShell as r
 import { reasonListDescription, renderPrerenderedNotRanked } from "./app/views/notranked.js";
 import { renderShell as renderMethodology } from "./app/views/methodology.js";
 import { renderFirstPullRequests } from "./app/views/first_pull_requests.js";
+import { renderIssuesPage } from "./app/views/issues.js";
 import { renderLookupPage } from "./app/views/lookup.js";
 import { renderMaintainerBadge } from "./app/views/drawer.js";
 import { renderProject } from "./app/views/project.js";
@@ -97,6 +98,7 @@ const OWN_PAGES = Object.freeze({
     return renderFirstPullRequests(data.firstPullRequests);
   },
   lookup: () => renderLookupPage(),
+  issues: (data) => renderIssuesPage(data.issues),
 });
 
 /** The app's state at a list's address (`page.address`, `/` without one): what it parses into, from the defaults. A
@@ -277,9 +279,10 @@ async function siteApi(site) {
 export async function loadData(site) {
   const api = await siteApi(site);
   // The ranked view's first page: the call the app makes at `/`, with the parameters of its default state.
-  const [snapshot, methodology, manifest, report, hubs, firstPullRequests, leaderboard] = await Promise.all([
+  const [snapshot, methodology, manifest, report, hubs, issues, firstPullRequests, leaderboard] = await Promise.all([
     api.fetchSnapshot(), api.fetchMethodology(), api.fetchManifest(), api.fetchReport(),
     typeof api.fetchHubs === "function" ? api.fetchHubs() : Promise.resolve({ ok: true, data: null }),
+    typeof api.fetchIssues === "function" ? api.fetchIssues() : Promise.resolve({ ok: true, data: null }),
     api.fetchFirstPullRequests(),
     api.fetchLeaderboard(leaderboardParams(defaultState())),
   ]);
@@ -291,6 +294,7 @@ export async function loadData(site) {
     methodology: methodology.data,
     report: report.ok ? report.data : null,
     hubs: hubs && hubs.ok ? hubs.data : null,
+    issues: issues && issues.ok ? issues.data : null,
     firstPullRequests: firstPullRequests.ok ? firstPullRequests.data : null,
     leaderboard: leaderboard.ok ? leaderboard.data : null,
     sourceDbSha256: manifest.ok && manifest.data ? manifest.data.source_db_sha256 || null : null,

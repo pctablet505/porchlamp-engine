@@ -199,6 +199,53 @@ def test_build_repos_index_covers_rated_gated_unrated_and_case_collision():
     )
 
 
+def test_build_starter_issues_filters_and_shapes_gfi_envelopes(tmp_path):
+    gfi_dir = tmp_path / "raw" / "gfi"
+    gfi_dir.mkdir(parents=True)
+    (gfi_dir / "org__fast.json").write_text(
+        json.dumps({
+            "fetched_at": "2026-10-24T12:00:00+00:00",
+            "data": [
+                {"gfi_newcomer_v2": True, "labels_matched": ["good first issue", "help wanted"], "queries": [], "truncated": False},
+                {"number": 10, "state": "open", "assignee": None, "updated_at": "2026-10-20T00:00:00Z", "labels": ["good first issue", "npm"], "title": "Fix parser"},
+                {"number": 11, "state": "open", "assignee": "alice", "updated_at": "2026-10-22T00:00:00Z", "labels": ["good first issue"]},
+                {"number": 12, "state": "closed", "assignee": None, "updated_at": "2026-10-22T00:00:00Z", "labels": ["good first issue"]},
+                {"number": 13, "state": "open", "assignee": None, "updated_at": "2026-01-01T00:00:00Z", "labels": ["good first issue"]},
+                {"number": 14, "state": "open", "assignee": None, "updated_at": "2026-10-23T00:00:00Z", "labels": ["help wanted"]},
+            ],
+        }),
+        encoding="utf-8",
+    )
+    boards = {
+        "balanced": {
+            "rows": [
+                {
+                    "owner": "org", "name": "fast", "ecosystem": "pypi", "rank": 1, "tier": "A",
+                    "first_reply_hours": 3.5, "first_reply_n": 20,
+                    "no_reply_14d_share": 0.05, "no_reply_14d_n": 20,
+                },
+                {
+                    "owner": "org", "name": "missing", "ecosystem": "go", "rank": 2, "tier": "B",
+                },
+            ]
+        }
+    }
+    doc = hub_pages.build_starter_issues(
+        tmp_path, boards, snapshot_id="2026-11-10", as_of="2026-10-24T18:10:00+00:00", min_n=10
+    )
+    assert doc["snapshot_id"] == "2026-11-10"
+    assert doc["repo_count"] == 1
+    assert doc["issue_count"] == 2
+    repo = doc["repos"][0]
+    assert [it["number"] for it in repo["issues"]] == [14, 10]
+    assert repo["issues"][1]["labels"] == ["good first issue"], "non-newcomer labels like npm are filtered out"
+    assert repo["issues"][1]["title"] == "Fix parser"
+    assert repo["reply_h"] == 3.5 and repo["reply_n"] == 20
+
+    empty = hub_pages.build_starter_issues(None, boards, snapshot_id="2026-11-10", as_of="2026-10-24T18:10:00+00:00")
+    assert empty == {"snapshot_id": "2026-11-10", "repo_count": 0, "issue_count": 0, "repos": []}
+
+
 def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampering(built, tmp_path):
     site, db, _stats_path, _stats, _holes = built
     data_dir = site / "data" / SNAPSHOT
@@ -294,7 +341,47 @@ def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampe
     assert any("repos-index.json bh-org/hole-pypi-1" in err for err in errors), errors[:5]
     assert any("data/latest.json path for repos_index" in err for err in errors), errors[:5]
 
-    # Deleting repos-index.json must fail verify_lists (no silent skip).
+    # Deleting repos-index.json or issues.json must fail verify_lists (no silent skip).
     (mutated / "data" / SNAPSHOT / "repos-index.json").unlink()
+    (mutated / "data" / SNAPSHOT / "issues.json").unlink()
     del_errors = verify_static_export.verify_lists(db, mutated, report=report_doc, log=lambda _line: None)["errors"]
     assert any("repos-index.json exists" in err for err in del_errors), del_errors[:5]
+    assert any("issues.json exists" in err for err in del_errors), del_errors[:5]
+
+
+def test_export_with_gfi_data_renders_issues_finder_and_project_starter_issues(built, tmp_path):
+    site, db, stats_path, _stats, _holes = built
+    bal = json.loads((site / "data" / SNAPSHOT / "leaderboard-balanced.json").read_text(encoding="utf-8"))["rows"]
+    first = bal[0]
+    snap_dir = site.parent / "snapshot"
+    data_dir = tmp_path / "data"
+    shutil.copytree(site.parent / "data", data_dir)
+    gfi_dir = data_dir / "raw" / "gfi"
+    gfi_dir.mkdir(parents=True, exist_ok=True)
+    (gfi_dir / f"{first['owner']}__{first['name']}.json").write_text(
+        json.dumps({
+            "fetched_at": "2026-10-14T12:00:00+00:00",
+            "data": [
+                {"gfi_newcomer_v2": True, "labels_matched": ["good first issue"], "queries": [], "truncated": False},
+                {"number": 701, "state": "open", "assignee": None, "updated_at": "2026-10-12T00:00:00Z", "labels": ["good first issue"]},
+            ],
+        }),
+        encoding="utf-8",
+    )
+    out = tmp_path / "site-gfi"
+    export_static.export(db, out, stats_path, snapshot_dir=snap_dir, data_dir=data_dir)
+    issues_doc = json.loads((out / "data" / SNAPSHOT / "issues.json").read_text(encoding="utf-8"))
+    assert issues_doc["repo_count"] == 1 and issues_doc["issue_count"] == 1
+    issues_html = (out / "issues" / "index.html").read_text(encoding="utf-8")
+    assert 'data-issues-page="true"' in issues_html
+    assert f"https://github.com/{first['owner']}/{first['name']}/issues/701" in issues_html
+    proj_html = (out / "projects" / first["owner"].lower() / first["name"].lower() / "index.html").read_text(encoding="utf-8")
+    assert 'id="starter-issues"' in proj_html
+    assert 'data-v="starter_issues.issues.0.number">701</span>' in proj_html
+    report_doc = json.loads((out / "data" / SNAPSHOT / "report.json").read_text(encoding="utf-8"))
+    assert verify_static_export.verify_lists(db, out, report=report_doc, log=lambda _line: None)["errors"] == []
+    from porchlamp.serve.app import PinnedEvidenceFiles
+
+    assert verify_static_export.verify_projects(
+        db, out, evidence_files=PinnedEvidenceFiles(snap_dir, data_dir), log=lambda _line: None
+    )["errors"] == []

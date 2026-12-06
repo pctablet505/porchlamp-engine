@@ -618,6 +618,48 @@ function integrityBlock(rec, mode, opts, ranked) {
   );
 }
 
+/** Direct GitHub issues search URL for a repository's open, unassigned newcomer issues. */
+export function githubNewcomerIssuesUrl(owner, name, labelsMatched = []) {
+  const base = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues`;
+  const first = Array.isArray(labelsMatched) && labelsMatched.length ? String(labelsMatched[0]) : "";
+  if (!first) return `${base}?q=${encodeURIComponent("is:issue is:open no:assignee")}`;
+  const query = `is:issue is:open no:assignee label:"${first.replace(/"/g, "")}"`;
+  return `${base}?q=${encodeURIComponent(query)}`;
+}
+
+function starterIssuesBlock(rec, mode) {
+  const si = rec.starter_issues;
+  if (!si || !Array.isArray(si.issues) || si.issues.length === 0) return "";
+  const d = rec.detail;
+  const tag = headings(mode).section;
+  const items = si.issues
+    .map((issue, i) => {
+      const num = Number(issue.number);
+      const href = `https://github.com/${encodeURIComponent(d.owner)}/${encodeURIComponent(d.name)}/issues/${num}`;
+      const labels = (Array.isArray(issue.labels) ? issue.labels : [])
+        .map((lb) => `<span class="issue-label">${e(String(lb))}</span>`)
+        .join(" ");
+      const updated = issue.updated_at ? ` <span class="issue-updated">${e(copy.ISSUES_UPDATED_LABEL)} ${e(longDate(issue.updated_at))}</span>` : "";
+      return (
+        `<li class="starter-issue-item">` +
+        `<a class="issue-number-link" href="${e(href)}" target="_blank" rel="noopener noreferrer">#${hook(`starter_issues.issues.${i}.number`, String(num))}</a>` +
+        (labels ? ` ${labels}` : "") +
+        updated +
+        `</li>`
+      );
+    })
+    .join("");
+  const allHref = githubNewcomerIssuesUrl(d.owner, d.name, si.labels_matched);
+  return (
+    `<section class="project-card" id="starter-issues" aria-labelledby="starter-issues-h">` +
+    `<${tag} class="project-h2" id="starter-issues-h">${e(copy.PROJECT_STARTER_ISSUES_HEADING)}</${tag}>` +
+    `<p class="project-note">${fill(copy.PROJECT_STARTER_ISSUES_INTRO, { count: hook("starter_issues.open_count", fmtInt(si.open_count || si.issues.length)) })}</p>` +
+    `<ul class="starter-issues-list">${items}</ul>` +
+    `<p class="project-note"><a href="${e(allHref)}" target="_blank" rel="noopener noreferrer">${e(copy.ISSUES_MORE_ON_GITHUB)}</a> · <a href="/issues/">${e(copy.PROJECT_STARTER_ISSUES_FINDER_LINK)}</a></p>` +
+    `</section>`
+  );
+}
+
 function similarBlock(rec, mode) {
   if (!rec.similar) return "";
   const tag = headings(mode).section;
@@ -654,6 +696,7 @@ export function renderProject(rec, opts = {}) {
     pillarsBlock(rec, mode) +
     parametersBlock(rec, mode, opts) +
     `<div class="project-pair">${personaBlock(rec, mode)}${integrityBlock(rec, mode, opts, ranked)}</div>` +
+    starterIssuesBlock(rec, mode) +
     similarBlock(rec, mode);
   return `<div class="project-view is-${mode}">${body}</div>`;
 }

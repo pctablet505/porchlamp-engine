@@ -627,6 +627,16 @@ def _write_lookup_page(out: Path) -> dict:
     return {"path": f"{fpr_page.LOOKUP_PATH.strip('/')}/index.html", "nav": "lookup", "draw": "lookup"}
 
 
+def _write_issues_page(out: Path) -> dict:
+    """``issues/index.html``, for the prerender to draw the Good First Issues finder into."""
+    from porchlamp.serve import hub_pages
+
+    target = out / hub_pages.ISSUES_PATH.strip("/")
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "index.html").write_text(hub_pages.issues_page(), encoding="utf-8")
+    return {"path": f"{hub_pages.ISSUES_PATH.strip('/')}/index.html", "nav": None, "draw": "issues"}
+
+
 def _add_project_extras(buckets: dict[str, dict[str, dict]], boards: dict[str, dict], methodology: dict) -> None:
     """Writes into each ranked project's record what its page and side panel print beside the API's detail and
     evidence: the answer sentences, its standing in each lens and its similar projects
@@ -766,6 +776,7 @@ def _write_home(out: Path, data: Path) -> None:
                 first_pull_requests=(data / "first-pull-requests.json").is_file(),
                 latest_pointer=(out / "data" / "latest.json").is_file(),
                 repos_index=(data / "repos-index.json").is_file(),
+                issues_page=(out / "issues" / "index.html").is_file(),
             ),
             encoding="utf-8",
         )
@@ -782,7 +793,7 @@ def _sitemap_pages(out: Path, snapshot_id: str, published: str, listed: list[str
     stub are left out, as is any page the export did not write."""
     from porchlamp.serve import report_pages
 
-    paths = ["", "black-holes/", "first-pull-requests/", "lookup/", "methodology/", *(a.lstrip("/") for a in listed)]
+    paths = ["", "black-holes/", "first-pull-requests/", "lookup/", "issues/", "methodology/", *(a.lstrip("/") for a in listed)]
     urls = "".join(
         f"  <url>\n    <loc>{report_pages.SITE}/{p}</loc>\n    <lastmod>{published}</lastmod>\n  </url>\n"
         for p in paths if (out / p / "index.html").is_file()
@@ -903,6 +914,20 @@ def export(
             data / "repos-index.json",
             hub_pages.build_repos_index(details, boards, bucket_fn=bucket_of, snapshot_id=snapshot_id, min_n=min_n),
         )
+        starter_issues_doc = hub_pages.build_starter_issues(
+            data_dir, boards, snapshot_id=snapshot_id, as_of=snapshot["as_of"], min_n=min_n
+        )
+        sizes["issues.json"] = _dump(data / "issues.json", starter_issues_doc)
+        if facts is not None:
+            for item in starter_issues_doc["repos"]:
+                owner, name = item["owner"], item["name"]
+                rec = buckets[bucket_of(owner, name)].get(f"{owner}/{name}")
+                if rec is not None and rec.get("answer"):
+                    rec["starter_issues"] = {
+                        "open_count": item["open_count"],
+                        "labels_matched": item["labels_matched"],
+                        "issues": item["issues"],
+                    }
         first_prs_record = None
         if first_pull_requests is not None:
             from porchlamp.serve import first_pull_requests_page as fpr_page, report_pages
@@ -936,6 +961,8 @@ def export(
     published = date.fromisoformat(manifest["exported_at"][:10])
     _copy_web(out)
     pages = [{"path": "index.html", "view": "ranked"}, {"path": "404.html", "view": "notfound"}]
+    pages.append(_write_lookup_page(out))
+    pages.append(_write_issues_page(out))
     if facts is not None:
         pages += _write_report_pages(out, facts, boards, manifest)
         pages += _write_project_pages(out, facts, methodology, boards, buckets, published)
@@ -952,7 +979,6 @@ def export(
         _write_home(out, out / "data" / snapshot_id)
     if first_prs_record is not None:
         pages += _write_first_pull_requests_page(out, first_prs_record, exported_on=published)
-    pages.append(_write_lookup_page(out))
     pages += _write_view_pages(out, boards, not_ranked)
     (out / "data-version.js").write_text(data_version_js(snapshot_id), encoding="utf-8")
     _prerender(out, pages)

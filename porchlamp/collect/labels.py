@@ -117,13 +117,17 @@ def _shape_issue(record: Any) -> Optional[dict]:
     if record.get("pull_request"):
         return None
     assignee = record.get("assignee")
-    return {
+    shaped = {
         "number": record["number"],
         "state": record.get("state") or "open",
         "assignee": assignee.get("login") if isinstance(assignee, dict) else None,
         "updated_at": record.get("updated_at"),
         "labels": _issue_label_names(record.get("labels")),
     }
+    title = record.get("title")
+    if isinstance(title, str) and title.strip():
+        shaped["title"] = title.strip()[:160]
+    return shaped
 
 
 def select_newcomer_labels(label_names: Iterable[str]) -> list[str]:
