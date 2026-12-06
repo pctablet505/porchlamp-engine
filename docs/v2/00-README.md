@@ -30,10 +30,9 @@ endpoints. Implementation is delegated to local agents through `05-WORK-PLAN.md`
 2. Read only the `D-*` decisions the packet cites in `02-RANKING-DESIGN.md`
    (and the `03`/`04` sections it names). Do not read the whole directory.
 3. Work in your own worktree with your own scratch data directory (rule R-3).
-4. Review happens under the hub review protocol:
-   `/home/pctablet505/Projects/kimi-colab-context/data/context/shared/process/review-protocol/00-README.md`
-   (levels `20-LEVELS.md`, lenses `30-LENSES.md`, templates `60-TEMPLATES/`).
-   Your verdicts are `PASS`, `FAIL`, `UNDECIDED` per item; the lead decides
+4. Review happens under the repository's two-pass author-blind review
+   guidelines (`docs/REVIEW_GUIDELINES.md`):
+   your verdicts are `PASS`, `FAIL`, `UNDECIDED` per item; the lead decides
    `ACCEPT`/`REWORK`.
 
 ## Non-negotiables (owner rules, restated)

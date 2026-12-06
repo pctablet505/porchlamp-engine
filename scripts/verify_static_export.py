@@ -1067,6 +1067,9 @@ def verify_report(db: Path, stats_path: Path, site: Path, *, evidence_files: Any
         ledger.equal(f"{w} Article description", nodes["Article"]["description"], expected["description"])
         ledger.equal(f"{w} Article headline", nodes["Article"]["headline"], rp.copy_js_string("REPORT_H1"))
         ledger.equal(f"{w} Dataset url", dataset["url"], expected_url)
+        ledger.equal(f"{w} Dataset identifier", dataset.get("identifier"), rp.ZENODO_CONCEPT_DOI_URL)
+        ledger.equal(f"{w} Dataset sameAs", dataset.get("sameAs"), [rp.HF_DATASET_URL, rp.KAGGLE_DATASET_URL, rp.GITHUB_REPO])
+        ledger.equal(f"{w} Person sameAs", nodes.get("Person", {}).get("sameAs"), rp.creator_jsonld()["sameAs"])
         # what each page loads: the latest is the app's page; the frozen copy, no app, noindex, and its own stylesheet
         sheets = re.findall(r'<link rel="stylesheet" href="([^"]*)">', text)
         if label == "frozen":
@@ -2388,7 +2391,10 @@ def verify_home(db: Path, site: Path, *, report: Optional[dict], log=print) -> d
     sid = snapshot["snapshot_id"]
 
     # the generated files, re-generated here; every address they give is a file of this export
-    for name, expected in (("llms.txt", hp.llms_txt(facts, first_pull_requests=(site / "first-pull-requests" / "index.html").is_file())), ("feed.xml", hp.feed_xml(facts))):
+    for name, expected in (
+        ("llms.txt", hp.llms_txt(facts, first_pull_requests=(site / "first-pull-requests" / "index.html").is_file(), latest_pointer=(site / "data" / "latest.json").is_file())),
+        ("feed.xml", hp.feed_xml(facts)),
+    ):
         path = site / name
         shipped = path.read_text(encoding="utf-8") if path.is_file() else None
         ledger.equal(f"{name} is what home_pages writes from the facts worked out here (bytes)", shipped, expected)
@@ -2448,11 +2454,16 @@ def verify_home(db: Path, site: Path, *, report: Optional[dict], log=print) -> d
     types = [n["@type"] for n in graph]
     for gone in ("SoftwareApplication", "Dataset"):
         ledger.equal(f"home JSON-LD has no {gone}", gone in types, False)
+    person = next((n for n in graph if n["@type"] == "Person"), {})
+    ledger.equal("home Person sameAs", person.get("sameAs"), rp.creator_jsonld()["sameAs"])
     website = next((n for n in graph if n["@type"] == "WebSite"), {})
+    ledger.equal("home WebSite alternateName", website.get("alternateName"), ["Porchlamp rankings", "porchlamp.org", "Porch Lamp"])
+    ledger.equal("home WebSite has no sameAs conflation", "sameAs" in website, False)
     ledger.equal("home WebSite has no search action (/?q= needs JavaScript to answer)", "potentialAction" in website, False)
     report_ld = json.loads(re.search(r'<script type="application/ld\+json">\s*(.*?)\s*</script>', report_page.read_text(encoding="utf-8"), re.S).group(1))
     dataset_ids = [n["@id"] for n in report_ld["@graph"] if n["@type"] == "Dataset"]
     webpage = next((n for n in graph if n["@type"] == "WebPage"), {})
+    ledger.equal("home WebPage relatedLink", webpage.get("relatedLink"), [rp.GITHUB_REPO, rp.ENGINE_REPO, rp.CHECK_REPO_URL, rp.LIST_REPO_URL])
     ledger.equal("home WebPage about names the report's Dataset @id", webpage.get("about"), {"@id": dataset_ids[0]} if dataset_ids else None)
     for item in next((n for n in graph if n["@type"] == "ItemList"), {}).get("itemListElement", []):
         match = _PROJECT_ADDRESS.fullmatch(item.get("url", ""))
@@ -3382,6 +3393,10 @@ def verify_first_pull_requests(site: Path, stats_path: Path, *, sid: str, as_of:
     lookup = (site / lookup_rel).read_text(encoding="utf-8") if (site / lookup_rel).is_file() else ""
     ledger.equal(f"{lookup_rel} has the form", 'data-lookup-form="true"' in lookup, True)
     ledger.equal(f"{lookup_rel} canonical address", re.findall(r'<link rel="canonical" href="([^"]*)"', lookup), [f"{SITE_ORIGIN}/lookup/"])
+    ledger.equal(f"{lookup_rel} og:type", '<meta property="og:type" content="website">' in lookup, True)
+    ledger.equal(f"{lookup_rel} og:image", f'<meta property="og:image" content="{SITE_ORIGIN}/og.png">' in lookup, True)
+    ledger.equal(f"{lookup_rel} twitter:card", '<meta name="twitter:card" content="summary_large_image">' in lookup, True)
+    ledger.equal(f"{lookup_rel} robots", _robots_meta(lookup), [rp.DEFAULT_ROBOTS])
     log(f"verify: first pull requests: {len(found)} hooks printed, {len(hooks)} values, checked {ledger.checked}")
     _log_mismatches(log, "FIRST-PULL-REQUESTS", ledger.errors)
     return {"checked": ledger.checked, "hooks": len(found), "errors": ledger.errors}

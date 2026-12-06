@@ -598,6 +598,17 @@ def test_json_ld_matches_the_visible_text(built, rel):
     assert f"({visible}%)" in dataset["description"]
     assert article["author"] == {"@id": "https://porchlamp.org/#creator"}
     assert dataset["creator"] == {"@id": "https://porchlamp.org/#creator"}
+    assert dataset["identifier"] == "https://doi.org/10.5281/zenodo.24886456"
+    assert dataset["sameAs"] == [
+        "https://huggingface.co/datasets/pctablet505/porchlamp-open-source-responsiveness",
+        "https://www.kaggle.com/datasets/pctablet505/open-source-projects-ranked-by-pr-reply-rate",
+        "https://github.com/pctablet505/porchlamp",
+    ]
+    assert nodes["Person"]["sameAs"] == [
+        "https://pctablet505.github.io/",
+        "https://huggingface.co/pctablet505",
+        "https://www.kaggle.com/pctablet505",
+    ]
     assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", article["datePublished"])
 
 

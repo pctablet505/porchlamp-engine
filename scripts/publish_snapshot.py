@@ -130,8 +130,6 @@ def render_readme(snapshot: dict[str, Any], report: dict[str, Any]) -> str:
         "\n"
         "**Open the ranking: https://porchlamp.org/**\n"
         "\n"
-        "**Read the report, with charts and the method: https://porchlamp.org/black-holes/**\n"
-        "\n"
         "## Stars don't review pull requests\n"
         "\n"
         f"Measured on the {sid} snapshot of {vals['corpus_projects']} projects:\n"
@@ -175,6 +173,16 @@ def render_readme(snapshot: dict[str, Any], report: dict[str, Any]) -> str:
         f"`manifest_root: {snapshot['manifest_root'][:12]}\u2026` \u00b7 "
         f"`canonical_dump_hash: {snapshot['canonical_dump_hash'][:12]}\u2026`\n"
         "\n"
+        "## Reports, tools and mirrors\n"
+        "\n"
+        "- Reports and methodology: [First pull requests](https://porchlamp.org/first-pull-requests/) · "
+        "[Black holes & CSV](https://porchlamp.org/black-holes/) · [Methodology](https://porchlamp.org/methodology/)\n"
+        "- CLI & MCP server (`npx porchlamp`): [pctablet505/porchlamp-check](https://github.com/pctablet505/porchlamp-check)\n"
+        "- Curated contributor list: [pctablet505/open-source-projects-to-contribute-to](https://github.com/pctablet505/open-source-projects-to-contribute-to)\n"
+        "- Dataset mirrors: [Zenodo DOI](https://doi.org/10.5281/zenodo.24886456) · "
+        "[Hugging Face](https://huggingface.co/datasets/pctablet505/porchlamp-open-source-responsiveness) · "
+        "[Kaggle](https://www.kaggle.com/datasets/pctablet505/open-source-projects-ranked-by-pr-reply-rate)\n"
+        "\n"
         "## Help improve it\n"
         "\n"
         "Porchlamp is open source, and every issue and pull request gets a reply from a\n"
@@ -191,7 +199,8 @@ def render_readme(snapshot: dict[str, Any], report: dict[str, Any]) -> str:
         "## License and citation\n"
         "\n"
         'The data under `data/` and the text of this site are licensed under [CC BY 4.0](LICENSE): reuse them freely, '
-        'with credit to "Porchlamp rankings" and a link to https://porchlamp.org/. To cite the dataset, use GitHub\'s '
+        'with credit to "Porchlamp rankings" and a link to https://porchlamp.org/ (or Zenodo Concept DOI '
+        "https://doi.org/10.5281/zenodo.24886456). To cite the dataset, use GitHub's "
         '"Cite this repository" button, which reads `CITATION.cff`. To cite a finding, link the report frozen for this '
         f"snapshot: https://porchlamp.org/black-holes/{sid}/ . The code in this repository is not covered by this "
         "license. The engine that collects the data is open source under the Apache License 2.0: "
@@ -217,6 +226,10 @@ def render_citation_cff(snapshot: dict[str, Any], report: dict[str, Any]) -> str
         f"date-released: {release_date}\n"
         'url: "https://porchlamp.org/"\n'
         'repository: "https://github.com/pctablet505/porchlamp"\n'
+        "identifiers:\n"
+        "  - type: doi\n"
+        "    value: 10.5281/zenodo.24886456\n"
+        '    description: "Zenodo Concept DOI (resolves to the latest snapshot archive)"\n'
         "license: CC-BY-4.0\n"
         f'abstract: "A six-month snapshot of {vals["corpus_prs"]} pull requests from {vals["corpus_authors"]} outside '
         f'contributors to {vals["corpus_projects"]} GitHub projects. Each project is ranked by what happens to a '

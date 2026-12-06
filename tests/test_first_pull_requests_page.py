@@ -410,3 +410,22 @@ def test_the_lookup_page_loads_its_own_script_and_no_app() -> None:
     assert 'src="/lookup-page.js"' in html
     assert 'src="/app.js"' not in html
     assert '<link rel="canonical" href="https://porchlamp.org/lookup/">' in html
+    assert '<meta name="robots" content="index, follow,' in html
+    assert '<meta property="og:type" content="website">' in html
+    assert '<meta property="og:title" content="Look up your pull requests | Porchlamp">' in html
+    assert '<meta property="og:description" content="' in html
+    assert '<meta property="og:url" content="https://porchlamp.org/lookup/">' in html
+    assert '<meta property="og:image" content="https://porchlamp.org/og.png">' in html
+    assert '<meta name="twitter:card" content="summary_large_image">' in html
+    assert '<meta name="twitter:title" content="Look up your pull requests | Porchlamp">' in html
+    assert '<meta name="twitter:description" content="' in html
+    assert '<meta name="twitter:image" content="https://porchlamp.org/og.png">' in html
+    # Report page shares the canonical Person node.
+    report_html = page.report_page(record(), exported_on=date(2026, 11, 2), frozen=False)
+    ld_raw = report_html.split('<script type="application/ld+json">', 1)[1].split('</script>', 1)[0]
+    nodes = {n["@type"]: n for n in json.loads(ld_raw)["@graph"]}
+    assert nodes["Person"]["sameAs"] == [
+        "https://pctablet505.github.io/",
+        "https://huggingface.co/pctablet505",
+        "https://www.kaggle.com/pctablet505",
+    ]

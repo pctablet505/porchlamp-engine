@@ -760,7 +760,14 @@ def _write_home(out: Path, data: Path) -> None:
         f = home_pages.home_facts(load("snapshot.json"), load("methodology.json"), load("report.json"),
                                   load("leaderboard-balanced.json")["rows"], app_routes())
         (out / "index.html").write_text(home_pages.home_page((WEB_APP / "index.html").read_text(encoding="utf-8"), f), encoding="utf-8")
-        (out / "llms.txt").write_text(home_pages.llms_txt(f, first_pull_requests=(data / "first-pull-requests.json").is_file()), encoding="utf-8")
+        (out / "llms.txt").write_text(
+            home_pages.llms_txt(
+                f,
+                first_pull_requests=(data / "first-pull-requests.json").is_file(),
+                latest_pointer=(out / "data" / "latest.json").is_file(),
+            ),
+            encoding="utf-8",
+        )
         (out / "feed.xml").write_text(home_pages.feed_xml(f), encoding="utf-8")
     except report_pages.ReportError as error:
         raise SystemExit(f"export: {error}") from error

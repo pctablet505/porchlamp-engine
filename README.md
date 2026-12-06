@@ -8,6 +8,8 @@ A porch lamp left on tells a visitor they are expected. Porchlamp ranks
 open-source projects the same way: by what happens to a stranger's pull
 request, not by how many stars the project has.
 
+**Browse the live rankings and reports: https://porchlamp.org/**
+
 ## Stars don't review pull requests
 
 Measured on the 2026-11-10 snapshot of 11,000 projects:
@@ -143,6 +145,15 @@ Base path `/v1/porchlamp`; every response names its snapshot.
 | `POST /reproject` | the ranking under custom pillar weights |
 
 `GET /healthz` is the liveness probe.
+
+## Published data and tools
+
+- Static snapshot site and JSON archive (CC BY 4.0): [pctablet505/porchlamp](https://github.com/pctablet505/porchlamp)
+- Zenodo dataset archive: [doi:10.5281/zenodo.24886456](https://doi.org/10.5281/zenodo.24886456)
+- Hugging Face Dataset: [pctablet505/porchlamp-open-source-responsiveness](https://huggingface.co/datasets/pctablet505/porchlamp-open-source-responsiveness)
+- Kaggle Dataset: [pctablet505/open-source-projects-ranked-by-pr-reply-rate](https://www.kaggle.com/datasets/pctablet505/open-source-projects-ranked-by-pr-reply-rate)
+- CLI & MCP server (`npx porchlamp <owner/repo>`): [pctablet505/porchlamp-check](https://github.com/pctablet505/porchlamp-check)
+- Curated contributor directory: [pctablet505/open-source-projects-to-contribute-to](https://github.com/pctablet505/open-source-projects-to-contribute-to)
 
 ## Testing
 
