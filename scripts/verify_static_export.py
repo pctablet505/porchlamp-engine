@@ -2751,7 +2751,13 @@ def _verify_hub_extras(
                 }
                 if want.get("median_no_reply_text") is not None:
                     expected_hooks["hub.median_no_reply"] = want["median_no_reply_text"]
-                if want.get("top_repo") and want.get("fastest_repo"):
+                if want.get("kind") == "fastest":
+                    if want.get("fastest_repo"):
+                        expected_hooks.update({
+                            "hub.fastest_repo": want["fastest_repo"],
+                            "hub.fastest_reply": want["fastest_reply_text"] or "",
+                        })
+                elif want.get("top_repo") and want.get("fastest_repo"):
                     expected_hooks.update({
                         "hub.top_repo": want["top_repo"],
                         "hub.top_reply": want["top_reply_text"] or "",
@@ -2765,7 +2771,11 @@ def _verify_hub_extras(
             lds = [json.loads(m) for m in re.findall(r'<script type="application/ld\+json">\s*(.*?)\s*</script>', html_text, re.S)]
             faq_lds = [d for d in lds if d.get("@type") == "FAQPage"]
             ledger.equal(f"{address} emits no FAQPage JSON-LD", len(faq_lds), 0)
-            ledger.equal(f"{address} renders no hub-faq block", "hub-faq" in view, False)
+            ledger.equal(
+                f"{address} renders no hub-faq block",
+                bool(re.search(r'class="[^"]*\bhub-faq(?:-[a-z]+)?\b', view)),
+                False,
+            )
 
     latest_ptr = site / "data" / "latest.json"
     if latest_ptr.is_file():

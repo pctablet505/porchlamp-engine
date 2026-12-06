@@ -705,7 +705,14 @@ export function renderHubFindings(state) {
       ? `<a href="${escapeHtml(path)}" class="onboarding-link">${hook(key, name)}</a>`
       : hook(key, name);
   let leadersHtml = "";
-  if (entry.top_repo && entry.fastest_repo) {
+  if (listKind(route) === "fastest") {
+    if (entry.fastest_repo) {
+      leadersHtml = `<p class="hub-findings-leaders">${fill(copy.HUB_FINDINGS_FASTEST_LEADER, {
+        fastest_repo: linkRepo(entry.fastest_repo, entry.fastest_repo_path, "hub.fastest_repo"),
+        fastest_reply: hook("hub.fastest_reply", entry.fastest_reply_text || ""),
+      })}</p>`;
+    }
+  } else if (entry.top_repo && entry.fastest_repo) {
     if (entry.top_repo === entry.fastest_repo) {
       leadersHtml = `<p class="hub-findings-leaders">${fill(copy.HUB_FINDINGS_SINGLE_LEADER, {
         top_repo: linkRepo(entry.top_repo, entry.top_repo_path, "hub.top_repo"),

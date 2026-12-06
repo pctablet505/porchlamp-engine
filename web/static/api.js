@@ -352,7 +352,7 @@ export function fetchFirstPullRequests() {
 }
 
 /**
- * Empirical per-hub summaries and FAQ entries (hubs.json; returns null if absent so older test fixtures still work).
+ * Measured per-hub reply-time summaries (hubs.json; returns null if absent so older test fixtures still work).
  */
 export async function fetchHubs() {
   try {

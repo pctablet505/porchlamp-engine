@@ -4800,7 +4800,7 @@ const LIST_COPY = [
   "NOT_RANKED_LIST_ROW", "NOT_RANKED_LIST_ROW_BLACK_HOLE", "NOT_RANKED_LIST_PAGES_LABEL", "NOT_RANKED_LISTS_LABEL",
   "NOT_RANKED_LISTS_ITEM",
   // empirical hub findings & Shields.io live JSON copy
-  "HUB_FINDINGS_LABEL", "HUB_FINDINGS_ECOSYSTEM_SPEED", "HUB_FINDINGS_LIST_SPEED", "HUB_FINDINGS_SILENCE", "HUB_FINDINGS_LEADERS", "HUB_FINDINGS_SINGLE_LEADER",
+  "HUB_FINDINGS_LABEL", "HUB_FINDINGS_ECOSYSTEM_SPEED", "HUB_FINDINGS_LIST_SPEED", "HUB_FINDINGS_SILENCE", "HUB_FINDINGS_LEADERS", "HUB_FINDINGS_SINGLE_LEADER", "HUB_FINDINGS_FASTEST_LEADER",
   "SHIELDS_BADGE_HEADING", "SHIELDS_BADGE_COPY_LABEL",
 ];
 /** copy.js's own strings that no view reads (its functions fill them): read from its source, as the verifier reads them. */
@@ -5821,10 +5821,38 @@ test("HC-006 & Shields: curated hub summary strip and Shields.io live endpoint b
   assert.ok(html.includes('data-v="hub.median_reply">5.2 hours</span>'));
   assert.ok(html.includes('Measured Rust projects (<span data-v="hub.measured_reply">412</span>)'));
   assert.ok(html.includes('href="/projects/rust-lang/cargo/"'));
+  assert.ok(html.includes('data-v="hub.fastest_repo">dtolnay/serde</span>'));
+  assert.ok(html.includes('data-v="hub.fastest_reply">1.2 hours median reply</span>'));
   assert.ok(!html.includes("hub-faq"), "curated hub does not emit repetitive FAQ boilerplate");
   assert.equal(renderListHead({ ...state, query: "serde" }).includes("data-hub-findings"), false, "drops findings under search");
   assert.equal(renderListHead({ ...state, persona: "ai_assisted" }).includes("data-hub-findings"), false, "drops findings when persona changes");
   assert.equal(renderListHead({ ...state, sort: "-coverage" }).includes("data-hub-findings"), false, "drops findings when sort changes");
+
+  const fastestHubState = {
+    ...defaultState(),
+    tab: "ranked",
+    sort: "first_reply",
+    pageSize: 50,
+    hubs: {
+      ...hubsDoc,
+      hubs: {
+        "/fastest-replies/": {
+          ...hubsDoc.hubs["/rust/"],
+          id: "fastest-replies",
+          path: "/fastest-replies/",
+          kind: "fastest",
+          top_repo: "dtolnay/serde",
+          top_repo_path: "/projects/dtolnay/serde/",
+          top_reply_text: "#42 · 1.2 hours median reply",
+        },
+      },
+    },
+  };
+  const fastestHtml = renderListHead(fastestHubState);
+  assert.ok(fastestHtml.includes("Fastest measured reply:"), "fastest hub uses fastest-only leader copy");
+  assert.ok(!fastestHtml.includes("Top ranked"), "fastest hub does not falsely claim Top ranked");
+  assert.ok(!fastestHtml.includes('data-v="hub.top_repo"'), "fastest hub omits hub.top_repo hook");
+  assert.ok(fastestHtml.includes('data-v="hub.fastest_repo">dtolnay/serde</span>'));
 
   const subHubState = {
     ...defaultState(),

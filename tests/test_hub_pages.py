@@ -130,11 +130,27 @@ def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampe
     assert "Unlike star lists" not in md
     assert "—" not in md
 
-    # Planted mutation check: tampering hubs.json must fail verify_lists.
+    # Planted mutation checks: tampering hubs.json, re-adding faq, injecting FAQPage JSON-LD, or adding .hub-faq must fail verify_lists.
     mutated = tmp_path / "mutated-site"
     shutil.copytree(site, mutated)
     bad_hubs = json.loads((mutated / "data" / SNAPSHOT / "hubs.json").read_text(encoding="utf-8"))
     bad_hubs["hubs"]["/python/"]["median_reply_text"] = "999 years"
+    bad_hubs["hubs"]["/python/"]["faq"] = [{"q": "x", "a": "y"}]
     (mutated / "data" / SNAPSHOT / "hubs.json").write_text(json.dumps(bad_hubs), encoding="utf-8")
+    mut_py_path = mutated / "python" / "index.html"
+    mut_py_html = mut_py_path.read_text(encoding="utf-8")
+    mut_py_html = mut_py_html.replace(
+        "</head>",
+        '<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[]}</script></head>',
+        1,
+    ).replace(
+        "</main>",
+        '<div class="hub-faq"></div></main>',
+        1,
+    )
+    mut_py_path.write_text(mut_py_html, encoding="utf-8")
     errors = verify_static_export.verify_lists(db, mutated, report=report_doc, log=lambda _line: None)["errors"]
     assert any("/python/ median_reply_text" in err for err in errors), errors[:5]
+    assert any("/python/ has no faq key" in err for err in errors), errors[:5]
+    assert any("/python/ emits no FAQPage JSON-LD" in err for err in errors), errors[:5]
+    assert any("/python/ renders no hub-faq block" in err for err in errors), errors[:5]

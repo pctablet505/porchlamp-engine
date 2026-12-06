@@ -1180,6 +1180,7 @@ export const HUB_FINDINGS_LIST_SPEED =
 export const HUB_FINDINGS_SILENCE = "Typical {deadline_days}-day no-reply share: {median_no_reply}%.";
 export const HUB_FINDINGS_LEADERS = "Top ranked: {top_repo} ({top_reply}). Fastest measured reply: {fastest_repo} ({fastest_reply}).";
 export const HUB_FINDINGS_SINGLE_LEADER = "Top ranked and fastest measured reply: {top_repo} ({top_reply}).";
+export const HUB_FINDINGS_FASTEST_LEADER = "Fastest measured reply: {fastest_repo} ({fastest_reply}).";
 
 // --- The not-ranked projects by reason, one list each at its own address (routes.js "notranked-*"; views/notranked.js)
 // No digit and no typed count in any of these: every number fills a slot. Keyed by the bare reason code a row carries.

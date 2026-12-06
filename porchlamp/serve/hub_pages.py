@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from statistics import median
 from typing import Any
 
-from porchlamp.serve.project_pages import percent_text, project_path, project_url, reply_time_text
+from porchlamp.serve.project_pages import percent_text, project_path, reply_time_text
 from porchlamp.serve.report_pages import ECOSYSTEM_NAMES, ECOSYSTEM_SLUGS, SITE, fmt_int, pct0, pct1
 
 #: Shields.io Endpoint Schema v1 badge colors by Porchlamp tier.
@@ -265,17 +265,18 @@ def latest_pointer(snapshot: Mapping[str, Any], manifest: Mapping[str, Any]) -> 
     }
 
 
-def _repo_table_rows(rows: Sequence[Mapping[str, Any]], *, min_n: int, limit: int) -> list[str]:
+def _repo_table_rows(rows: Sequence[Mapping[str, Any]], *, min_n: int, limit: int, base_url: str = SITE) -> list[str]:
     selected = list(rows[:limit])
     if not selected:
         return ["No qualifying repositories in this snapshot."]
+    root = base_url.rstrip("/")
     lines = [
         "| # | Repository | Tier | Median first reply | No reply (14d) | Score |",
         "|---:|---|:---:|---:|---:|---:|",
     ]
     for idx, row in enumerate(selected, start=1):
         full = f"{row['owner']}/{row['name']}"
-        page = project_url(row["owner"], row["name"])
+        page = f"{root}/{project_path(row['owner'], row['name'])}"
         hrs = row.get("first_reply_hours")
         reply = reply_time_text(float(hrs)) if isinstance(hrs, (int, float)) and (row.get("first_reply_n") or 0) >= min_n else "-"
         share = row.get("no_reply_14d_share")
@@ -325,13 +326,13 @@ def render_contrib_list(
         "",
         f"## Top {top_overall} overall",
         "",
-        *_repo_table_rows(balanced, min_n=min_n, limit=top_overall),
+        *_repo_table_rows(balanced, min_n=min_n, limit=top_overall, base_url=base),
         "",
         f"## Top {top_overall} for first-time contributors",
         "",
         f"Projects that merged newcomers' pull requests or keep unclaimed newcomer issues open ([full list]({base}/first-timers/)).",
         "",
-        *_repo_table_rows(first_timers, min_n=min_n, limit=top_overall),
+        *_repo_table_rows(first_timers, min_n=min_n, limit=top_overall, base_url=base),
     ]
 
     for eco, slug in ECOSYSTEM_SLUGS.items():
@@ -343,7 +344,7 @@ def render_contrib_list(
             "",
             f"## Top {min(top_per_ecosystem, len(eco_rows))} {eco_name} ([all {len(eco_rows):,}]({base}/{slug}/))",
             "",
-            *_repo_table_rows(eco_rows, min_n=min_n, limit=top_per_ecosystem),
+            *_repo_table_rows(eco_rows, min_n=min_n, limit=top_per_ecosystem, base_url=base),
         ])
 
     sections.extend([
