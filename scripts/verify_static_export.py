@@ -2392,7 +2392,15 @@ def verify_home(db: Path, site: Path, *, report: Optional[dict], log=print) -> d
 
     # the generated files, re-generated here; every address they give is a file of this export
     for name, expected in (
-        ("llms.txt", hp.llms_txt(facts, first_pull_requests=(site / "first-pull-requests" / "index.html").is_file(), latest_pointer=(site / "data" / "latest.json").is_file())),
+        (
+            "llms.txt",
+            hp.llms_txt(
+                facts,
+                first_pull_requests=(site / "first-pull-requests" / "index.html").is_file(),
+                latest_pointer=(site / "data" / "latest.json").is_file(),
+                repos_index=(site / "data" / sid / "repos-index.json").is_file(),
+            ),
+        ),
         ("feed.xml", hp.feed_xml(facts)),
     ):
         path = site / name
@@ -2713,17 +2721,17 @@ def _verify_hub_extras(
     min_n: int,
     ledger: "_Ledger",
 ) -> None:
-    """Verify ``hubs.json``, ``hub.*`` hooks, ``/data/latest.json``, and ``badge/<owner>/<name>.json``."""
+    """Verify ``hubs.json``, ``hub.*`` hooks, ``repos-index.json``, ``/data/latest.json``, and ``badge/<owner>/<name>.json``."""
     from porchlamp.serve import hub_pages
 
+    boards = {
+        lens: json.loads((site / "data" / sid / f"leaderboard-{lens}.json").read_text(encoding="utf-8"))
+        for lens in ("balanced", "first_timer", "career_capital", "senior_systems", "ai_assisted")
+        if (site / "data" / sid / f"leaderboard-{lens}.json").is_file()
+    }
     hubs_path = site / "data" / sid / "hubs.json"
     if hubs_path.is_file():
         hubs_doc = json.loads(hubs_path.read_text(encoding="utf-8"))
-        boards = {
-            lens: json.loads((site / "data" / sid / f"leaderboard-{lens}.json").read_text(encoding="utf-8"))
-            for lens in ("balanced", "first_timer", "career_capital", "senior_systems", "ai_assisted")
-            if (site / "data" / sid / f"leaderboard-{lens}.json").is_file()
-        }
         expected_hubs = hub_pages.build_hubs(routes, boards, methodology, report_facts=report)["hubs"]
         got_hubs = hubs_doc.get("hubs") or {}
         ledger.equal("hubs.json covers every curated hub", sorted(got_hubs), sorted(expected_hubs))
@@ -2777,16 +2785,60 @@ def _verify_hub_extras(
                 False,
             )
 
+    repos_index_path = site / "data" / sid / "repos-index.json"
+    repos_dir = site / "data" / sid / "repos"
+    ledger.equal("repos-index.json exists", repos_index_path.is_file(), True)
+    ledger.equal("repos/ shard directory exists", repos_dir.is_dir(), True)
+    if repos_index_path.is_file() and repos_dir.is_dir():
+        got_index = json.loads(repos_index_path.read_text(encoding="utf-8"))
+        bucket_fn = _export_static().bucket_of
+        shard_details: dict[tuple[str, str], dict] = {}
+        for shard_file in sorted(repos_dir.glob("*.json")):
+            for full_key, rec in json.loads(shard_file.read_text(encoding="utf-8")).items():
+                if "/" in full_key and isinstance(rec, dict) and isinstance(rec.get("detail"), dict):
+                    owner, name = full_key.split("/", 1)
+                    shard_details[(owner, name)] = rec["detail"]
+        expected_index = hub_pages.build_repos_index(
+            shard_details, boards, bucket_fn=bucket_fn, snapshot_id=sid, min_n=min_n
+        )
+        conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            (db_distinct_lower,) = conn.execute(
+                "SELECT COUNT(DISTINCT lower(owner || '/' || name)) FROM repositories WHERE snapshot_id = ?", (sid,)
+            ).fetchone()
+        finally:
+            conn.close()
+        got_repos = got_index.get("repos") if isinstance(got_index.get("repos"), dict) else {}
+        want_repos = expected_index["repos"]
+        ledger.equal("repos-index.json snapshot_id", got_index.get("snapshot_id"), sid)
+        ledger.equal("repos-index.json count matches DB", got_index.get("count"), db_distinct_lower)
+        ledger.equal("repos-index.json count matches repos len", got_index.get("count"), len(got_repos))
+        ledger.equal("repos-index.json missing slugs", sorted(set(want_repos) - set(got_repos))[:5], [])
+        ledger.equal("repos-index.json extra slugs", sorted(set(got_repos) - set(want_repos))[:5], [])
+        for slug in sorted(set(got_repos) & set(want_repos)):
+            ledger.equal(f"repos-index.json {slug}", got_repos[slug], want_repos[slug])
+
     latest_ptr = site / "data" / "latest.json"
     if latest_ptr.is_file():
         ptr = json.loads(latest_ptr.read_text(encoding="utf-8"))
+        paths = ptr.get("paths") or {}
         ledger.equal("data/latest.json names current snapshot", ptr.get("snapshot_id"), sid)
-        for key in ("snapshot", "methodology", "hubs"):
-            rel = (ptr.get("paths") or {}).get(key, "").lstrip("/")
-            ledger.equal(f"data/latest.json points to existing {key}", bool(rel) and (site / rel).is_file(), True)
+        expected_paths = {
+            "snapshot": f"/data/{sid}/snapshot.json",
+            "methodology": f"/data/{sid}/methodology.json",
+            "hubs": f"/data/{sid}/hubs.json",
+            "repos_index": f"/data/{sid}/repos-index.json",
+        }
         if report is not None:
-            rel_rep = (ptr.get("paths") or {}).get("report", "").lstrip("/")
-            ledger.equal("data/latest.json points to existing report", bool(rel_rep) and (site / rel_rep).is_file(), True)
+            expected_paths["report"] = f"/data/{sid}/report.json"
+        for key, want_rel in expected_paths.items():
+            got_rel = paths.get(key)
+            ledger.equal(f"data/latest.json path for {key}", got_rel, want_rel)
+            ledger.equal(
+                f"data/latest.json points to existing {key}",
+                isinstance(got_rel, str) and bool(got_rel) and (site / got_rel.lstrip("/")).is_file(),
+                True,
+            )
 
     bal_file = site / "data" / sid / "leaderboard-balanced.json"
     if (site / "badge").is_dir() and bal_file.is_file():

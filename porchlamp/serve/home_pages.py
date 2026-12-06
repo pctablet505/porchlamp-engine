@@ -258,7 +258,13 @@ def _row_line(r: Row) -> str:
             f"Tier `{r.tier}` · `{r.quadrant}`")
 
 
-def llms_txt(f: HomeFacts, *, first_pull_requests: bool = False, latest_pointer: bool = False) -> str:
+def llms_txt(
+    f: HomeFacts,
+    *,
+    first_pull_requests: bool = False,
+    latest_pointer: bool = False,
+    repos_index: bool = False,
+) -> str:
     """The site's summary for language models: the findings, the pages that read without JavaScript, the pillars and
     parameters, the top projects and the data files. Every number is the snapshot's."""
     sid, top = f.snapshot_id, f.rows[0]
@@ -303,6 +309,7 @@ def llms_txt(f: HomeFacts, *, first_pull_requests: bool = False, latest_pointer:
         "",
         "## Data files and mirrors",
         *([f"- [Latest snapshot pointer]({SITE}/data/latest.json)"] if latest_pointer else []),
+        *([f"- [Compact repository index (JSON)]({SITE}/data/{sid}/repos-index.json)"] if repos_index else []),
         f"- [Snapshot provenance and hashes]({SITE}/data/{sid}/snapshot.json)",
         *(f"- [{persona_names[lens]} leaderboard (JSON)]({SITE}/data/{sid}/leaderboard-{lens}.json)" for lens in persona_names),
         f"- [Leverage and friction matrix (JSON)]({SITE}/data/{sid}/matrix.json)",

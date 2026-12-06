@@ -91,16 +91,20 @@ def test_the_generated_home_is_verified_and_reads_without_javascript(built, repo
     ):
         assert expected_mirror in llms
     assert "https://porchlamp.org/data/latest.json" in llms
-    # Optional flags control /first-pull-requests/ and /data/latest.json cleanly without dangling links.
+    assert f"https://porchlamp.org/data/{SNAPSHOT}/repos-index.json" in llms
+    # Optional flags control /first-pull-requests/, /data/latest.json, and repos-index.json cleanly without dangling links.
     routes = export_static.app_routes()
     data = site / "data" / SNAPSHOT
     load = lambda name: json.loads((data / name).read_text(encoding="utf-8"))  # noqa: E731
     facts = home_pages.home_facts(load("snapshot.json"), load("methodology.json"), load("report.json"),
                                   load("leaderboard-balanced.json")["rows"], routes)
-    assert "https://porchlamp.org/data/latest.json" not in home_pages.llms_txt(facts, first_pull_requests=False, latest_pointer=False)
-    with_both = home_pages.llms_txt(facts, first_pull_requests=True, latest_pointer=True)
-    assert "https://porchlamp.org/first-pull-requests/" in with_both
-    assert "https://porchlamp.org/data/latest.json" in with_both
+    without_optional = home_pages.llms_txt(facts, first_pull_requests=False, latest_pointer=False, repos_index=False)
+    assert "https://porchlamp.org/data/latest.json" not in without_optional
+    assert f"https://porchlamp.org/data/{SNAPSHOT}/repos-index.json" not in without_optional
+    with_all = home_pages.llms_txt(facts, first_pull_requests=True, latest_pointer=True, repos_index=True)
+    assert "https://porchlamp.org/first-pull-requests/" in with_all
+    assert "https://porchlamp.org/data/latest.json" in with_all
+    assert f"https://porchlamp.org/data/{SNAPSHOT}/repos-index.json" in with_all
     feed = (site / "feed.xml").read_text(encoding="utf-8")
     assert "Low Priority" not in feed and "?tab=" not in feed and "?persona=" not in feed
 
@@ -236,7 +240,11 @@ def test_a_wrong_value_in_the_data_the_export_read_is_named(built, report_record
     facts = home_pages.home_facts(load("snapshot.json"), load("methodology.json"), report, load("leaderboard-balanced.json")["rows"],
                                   export_static.app_routes())
     (copy_dir / "llms.txt").write_text(
-        home_pages.llms_txt(facts, latest_pointer=(copy_dir / "data" / "latest.json").is_file()),
+        home_pages.llms_txt(
+            facts,
+            latest_pointer=(copy_dir / "data" / "latest.json").is_file(),
+            repos_index=(copy_dir / "data" / SNAPSHOT / "repos-index.json").is_file(),
+        ),
         encoding="utf-8",
     )
     errors = _verify(db, copy_dir, report_record)["errors"]
