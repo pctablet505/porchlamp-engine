@@ -76,6 +76,79 @@ def test_render_contrib_list_handles_missing_report_trailing_slash_and_empty_row
     assert "https://porchlamp.org//" not in md
 
 
+def test_build_repos_index_covers_rated_gated_unrated_and_case_collision():
+    details = {
+        ("Rust-Lang", "Cargo"): {
+            "ecosystem": "crates", "eligible": True, "rated": True, "rank": 2,
+            "porchlamp": 84.126, "tier": "A", "tier_ceiling": "A", "quadrant": "Sweet Spot",
+        },
+        ("rust-lang", "cargo"): {
+            "ecosystem": "crates", "eligible": False, "rated": False, "gate_reason": "archived",
+        },
+        ("Org", "BlackHole"): {
+            "ecosystem": "pypi", "eligible": False, "rated": False, "gate_reason": "black_hole",
+            "black_hole_evidence": {"unanswered": 18, "population_n": 20, "ignored": 16},
+        },
+        ("Org", "NoExternal"): {
+            "ecosystem": "go", "eligible": False, "rated": False, "gate_reason": "unrated: no_external_workflow",
+        },
+        ("Org", "OffPlatform"): {
+            "ecosystem": "systems", "eligible": True, "rated": False, "unrated_reason": "unrated: off_platform_routed",
+        },
+    }
+    boards = {
+        "balanced": {
+            "rows": [{
+                "owner": "Rust-Lang", "name": "Cargo", "rank": 2, "porchlamp": 84.126,
+                "tier": "A", "tier_ceiling": "A", "quadrant": "Sweet Spot",
+                "first_reply_hours": 3.25, "first_reply_n": 15,
+                "no_reply_14d_share": 0.05, "no_reply_14d_n": 15,
+            }]
+        },
+        "first_timer": {
+            "rows": [{"owner": "Rust-Lang", "name": "Cargo", "rank": 7}]
+        },
+    }
+    idx = hub_pages.build_repos_index(
+        details, boards, bucket_fn=lambda o, n: f"{len(o):02x}", snapshot_id="2026-11-10", min_n=10
+    )
+    assert idx["snapshot_id"] == "2026-11-10"
+    assert idx["count"] == 4
+    cargo = idx["repos"]["rust-lang/cargo"]
+    assert cargo == {
+        "owner": "Rust-Lang",
+        "name": "Cargo",
+        "bucket": "09",
+        "eco": "crates",
+        "status": "rated",
+        "rank": 2,
+        "score": 84.13,
+        "tier": "A",
+        "tier_ceiling": "A",
+        "quadrant": "Sweet Spot",
+        "first_timer_rank": 7,
+        "reply_h": 3.25,
+        "reply_n": 15,
+        "no_reply_share": 0.05,
+        "no_reply_n": 15,
+    }
+    assert idx["repos"]["org/blackhole"] == {
+        "owner": "Org",
+        "name": "BlackHole",
+        "bucket": "03",
+        "eco": "pypi",
+        "status": "gated",
+        "reason": "black_hole",
+        "bh_unanswered": 18,
+        "bh_counted": 20,
+        "bh_ignored": 16,
+    }
+    assert idx["repos"]["org/noexternal"]["status"] == "unrated"
+    assert idx["repos"]["org/noexternal"]["reason"] == "no_external_workflow"
+    assert idx["repos"]["org/offplatform"]["status"] == "unrated"
+    assert idx["repos"]["org/offplatform"]["reason"] == "off_platform_routed"
+
+
 def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampering(built, tmp_path):
     site, db, _stats_path, _stats, _holes = built
     data_dir = site / "data" / SNAPSHOT
@@ -83,6 +156,14 @@ def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampe
     latest = json.loads((site / "data" / "latest.json").read_text(encoding="utf-8"))
     assert latest["snapshot_id"] == SNAPSHOT
     assert latest["paths"]["hubs"] == f"/data/{SNAPSHOT}/hubs.json"
+    assert latest["paths"]["repos_index"] == f"/data/{SNAPSHOT}/repos-index.json"
+
+    repos_index = json.loads((data_dir / "repos-index.json").read_text(encoding="utf-8"))
+    assert repos_index["snapshot_id"] == SNAPSHOT
+    assert repos_index["count"] == len(repos_index["repos"]) and repos_index["count"] > 0
+    assert "bh-org/hole-pypi-1" in repos_index["repos"]
+    assert repos_index["repos"]["bh-org/hole-pypi-1"]["status"] == "gated"
+    assert repos_index["repos"]["bh-org/hole-pypi-1"]["reason"] == "black_hole"
 
     hubs_doc = json.loads((data_dir / "hubs.json").read_text(encoding="utf-8"))
     assert hubs_doc["snapshot_id"] == SNAPSHOT
@@ -149,8 +230,12 @@ def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampe
         1,
     )
     mut_py_path.write_text(mut_py_html, encoding="utf-8")
+    bad_idx = json.loads((mutated / "data" / SNAPSHOT / "repos-index.json").read_text(encoding="utf-8"))
+    bad_idx["repos"]["bh-org/hole-pypi-1"]["reason"] = "archived"
+    (mutated / "data" / SNAPSHOT / "repos-index.json").write_text(json.dumps(bad_idx), encoding="utf-8")
     errors = verify_static_export.verify_lists(db, mutated, report=report_doc, log=lambda _line: None)["errors"]
     assert any("/python/ median_reply_text" in err for err in errors), errors[:5]
     assert any("/python/ has no faq key" in err for err in errors), errors[:5]
     assert any("/python/ emits no FAQPage JSON-LD" in err for err in errors), errors[:5]
     assert any("/python/ renders no hub-faq block" in err for err in errors), errors[:5]
+    assert any("repos-index.json matches exported shards and boards" in err for err in errors), errors[:5]

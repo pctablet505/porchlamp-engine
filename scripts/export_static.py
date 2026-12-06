@@ -765,6 +765,7 @@ def _write_home(out: Path, data: Path) -> None:
                 f,
                 first_pull_requests=(data / "first-pull-requests.json").is_file(),
                 latest_pointer=(out / "data" / "latest.json").is_file(),
+                repos_index=(data / "repos-index.json").is_file(),
             ),
             encoding="utf-8",
         )
@@ -896,7 +897,12 @@ def export(
             sizes["report.json"] = _dump(data / "report.json", _report_json(facts))
         from porchlamp.serve import hub_pages
 
+        min_n = next(p["min_n"] for p in methodology["parameters"] if p["input_id"] == "ttfhr_hours")
         sizes["hubs.json"] = _dump(data / "hubs.json", hub_pages.build_hubs(app_routes(), boards, methodology, facts))
+        sizes["repos-index.json"] = _dump(
+            data / "repos-index.json",
+            hub_pages.build_repos_index(details, boards, bucket_fn=bucket_of, snapshot_id=snapshot_id, min_n=min_n),
+        )
         first_prs_record = None
         if first_pull_requests is not None:
             from porchlamp.serve import first_pull_requests_page as fpr_page, report_pages

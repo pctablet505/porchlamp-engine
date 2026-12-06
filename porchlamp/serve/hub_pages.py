@@ -6,10 +6,11 @@ methodology cutoffs, and ``report_pages.Facts``. Nothing is typed by hand or est
 """
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from statistics import median
 from typing import Any
 
+from porchlamp.core.pipeline import DISPLAY_UNRATED_GATE_REASONS
 from porchlamp.serve.project_pages import percent_text, project_path, reply_time_text
 from porchlamp.serve.report_pages import ECOSYSTEM_NAMES, ECOSYSTEM_SLUGS, SITE, fmt_int, pct0, pct1
 
@@ -240,6 +241,98 @@ def badge_payload(detail: Mapping[str, Any], board_row: Mapping[str, Any] | None
     }
 
 
+def build_repos_index(
+    details: Mapping[tuple[str, str], Mapping[str, Any]],
+    boards: Mapping[str, Mapping[str, Any]],
+    *,
+    bucket_fn: Callable[[str, str], str],
+    snapshot_id: str,
+    min_n: int = 10,
+) -> dict[str, Any]:
+    """Compact lowercase ``owner/name`` map for every tracked repository in ``snapshot_id``.
+
+    Lets CLI, MCP, and external scripts resolve any tracked repository (ranked, gated, or unrated)
+    and its shard bucket in a single static GET without re-implementing bucket hashing.
+    """
+    balanced_by_key = {(r["owner"], r["name"]): r for r in (boards.get("balanced") or {}).get("rows") or ()}
+    ft_rank_by_key = {(r["owner"], r["name"]): int(r["rank"]) for r in (boards.get("first_timer") or {}).get("rows") or ()}
+    ordered_keys = sorted(
+        details,
+        key=lambda key: (0 if details[key].get("rated") else 1, key[0].lower(), key[1].lower()),
+    )
+    repos: dict[str, dict[str, Any]] = {}
+    for key in ordered_keys:
+        owner, name = key
+        slug = f"{owner}/{name}".lower()
+        if slug in repos:
+            continue
+        detail = details[key]
+        entry: dict[str, Any] = {
+            "owner": owner,
+            "name": name,
+            "bucket": bucket_fn(owner, name),
+        }
+        eco = detail.get("ecosystem")
+        if eco:
+            entry["eco"] = eco
+        if detail.get("rated"):
+            row = balanced_by_key.get(key) or {}
+            entry["status"] = "rated"
+            rank = detail.get("rank") if detail.get("rank") is not None else row.get("rank")
+            if rank is not None:
+                entry["rank"] = int(rank)
+            score = row.get("porchlamp") if row.get("porchlamp") is not None else detail.get("porchlamp")
+            if isinstance(score, (int, float)):
+                entry["score"] = round(float(score), 2)
+            tier = detail.get("tier") or row.get("tier")
+            if tier:
+                entry["tier"] = tier
+            ceiling = detail["tier_ceiling"] if "tier_ceiling" in detail else row.get("tier_ceiling")
+            if ceiling:
+                entry["tier_ceiling"] = ceiling
+            quadrant = detail.get("quadrant") or row.get("quadrant")
+            if quadrant:
+                entry["quadrant"] = quadrant
+            ft_rank = ft_rank_by_key.get(key)
+            if ft_rank is not None:
+                entry["first_timer_rank"] = ft_rank
+            hrs = row.get("first_reply_hours")
+            if isinstance(hrs, (int, float)) and (row.get("first_reply_n") or 0) >= min_n:
+                entry["reply_h"] = round(float(hrs), 4)
+                entry["reply_n"] = int(row["first_reply_n"])
+            share = row.get("no_reply_14d_share")
+            if isinstance(share, (int, float)) and (row.get("no_reply_14d_n") or 0) >= min_n:
+                entry["no_reply_share"] = round(float(share), 4)
+                entry["no_reply_n"] = int(row["no_reply_14d_n"])
+        else:
+            raw_gate = detail.get("gate_reason")
+            raw_unrated = detail.get("unrated_reason")
+            is_display_unrated = raw_gate in DISPLAY_UNRATED_GATE_REASONS
+            if detail.get("eligible") is False and raw_gate and not is_display_unrated:
+                reason = str(raw_gate).removeprefix("unrated: ")
+                entry["status"] = "gated"
+                entry["reason"] = reason
+                if reason == "black_hole":
+                    bh = detail.get("black_hole_evidence")
+                    if isinstance(bh, Mapping) and isinstance(bh.get("population_n"), int) and bh["population_n"] > 0:
+                        entry["bh_unanswered"] = int(bh["unanswered"])
+                        entry["bh_counted"] = int(bh["population_n"])
+                        if isinstance(bh.get("ignored"), int):
+                            entry["bh_ignored"] = int(bh["ignored"])
+            else:
+                reason = str(
+                    raw_gate if is_display_unrated else (raw_unrated or raw_gate or "insufficient_evidence")
+                ).removeprefix("unrated: ")
+                entry["status"] = "unrated"
+                entry["reason"] = reason
+        repos[slug] = entry
+    return {
+        "snapshot_id": snapshot_id,
+        "count": len(repos),
+        "repos": repos,
+    }
+
+
 def latest_pointer(snapshot: Mapping[str, Any], manifest: Mapping[str, Any]) -> dict[str, Any]:
     """Stable ``/data/latest.json`` pointer mapping clients to the active snapshot directory without duplicating heavy blobs."""
     sid = snapshot["snapshot_id"]
@@ -256,6 +349,7 @@ def latest_pointer(snapshot: Mapping[str, Any], manifest: Mapping[str, Any]) -> 
             "report": f"{base}/report.json",
             "hubs": f"{base}/hubs.json",
             "first_pull_requests": f"{base}/first-pull-requests.json",
+            "repos_index": f"{base}/repos-index.json",
             "repos_bucket": f"{base}/repos/{{bucket}}.json",
             "leaderboards": {
                 lens: f"{base}/leaderboard-{lens}.json"
