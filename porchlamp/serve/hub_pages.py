@@ -476,6 +476,8 @@ def build_starter_issues(
             continue
         deduped: dict[int, Mapping[str, Any]] = {}
         for item in kept_raw:
+            if item.get("pull_request"):
+                continue
             num = item.get("number")
             if _is_int(num) and num > 0 and num not in deduped:
                 deduped[num] = item

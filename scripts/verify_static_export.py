@@ -2186,7 +2186,7 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
     if issues_file.is_file():
         try:
             issues_doc = json.loads(issues_file.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             issues_doc = None
         ledger.equal("issues.json is a JSON object", isinstance(issues_doc, dict), True)
     if evidence_files is not None:
@@ -2206,6 +2206,7 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
             got_list = issues_doc.get("repos")
             ledger.equal("issues.json repos is a list", isinstance(got_list, list), True)
             if isinstance(got_list, list):
+                ledger.equal("issues.json repos length matches recomputed", len(got_list), len(expected_issues["repos"]))
                 got_map = {
                     f"{r['owner']}/{r['name']}": r
                     for r in got_list
@@ -2799,6 +2800,10 @@ def verify_lists(db: Path, site: Path, *, report: Optional[dict], log=print) -> 
     return {"pages": len(pages), "hooks": hook_counts, "addresses": sorted(given), "errors": ledger.errors}
 
 
+#: Matches web/app/views/issues.js::ISSUES_DISPLAY_LIMIT (initial prerendered repo card cap).
+_ISSUES_DISPLAY_LIMIT = 60
+
+
 def _verify_issues_export(
     site: Path,
     sid: str,
@@ -2820,7 +2825,7 @@ def _verify_issues_export(
     if issues_path.is_file():
         try:
             issues_doc = json.loads(issues_path.read_text(encoding="utf-8"))
-        except json.JSONDecodeError:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             issues_doc = None
         ledger.equal("issues.json is a JSON object", isinstance(issues_doc, dict), True)
         if isinstance(issues_doc, dict):
@@ -2945,7 +2950,7 @@ def _verify_issues_export(
             ledger.equal("issues/index.html repo_count hook", hook_map.get("issues.repo_count"), f"{len(raw_repos):,}")
             ledger.equal("issues/index.html issue_count hook", hook_map.get("issues.issue_count"), f"{computed_open_total:,}")
             rendered_links = set(issues_parsed.links)
-            for entry in valid_repos:
+            for entry in valid_repos[:_ISSUES_DISPLAY_LIMIT]:
                 o, n = entry["owner"], entry["name"]
                 first_num = entry["issues"][0]["number"]
                 ledger.equal(f"issues/index.html links to {o}/{n}", f"/projects/{o.lower()}/{n.lower()}/" in rendered_links, True)
@@ -2954,6 +2959,13 @@ def _verify_issues_export(
                     f"https://github.com/{quote(o, safe='')}/{quote(n, safe='')}/issues/{first_num}" in rendered_links,
                     True,
                 )
+            if len(raw_repos) > _ISSUES_DISPLAY_LIMIT:
+                expected_showing = (
+                    rp.copy_js_string("ISSUES_SHOWING")
+                    .replace("{shown}", f"{_ISSUES_DISPLAY_LIMIT:,}")
+                    .replace("{total}", f"{len(raw_repos):,}")
+                )
+                ledger.equal("issues/index.html showing cap note", expected_showing in _plain(issues_main), True)
         elif isinstance(raw_repos, list):
             ledger.equal("issues/index.html empty snapshot has no issues hooks", issues_hooks, [])
             ledger.equal("issues/index.html empty snapshot message", rp.copy_js_string("ISSUES_NONE_IN_SNAPSHOT") in _plain(issues_main), True)

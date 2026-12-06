@@ -348,3 +348,5 @@ def test_parse_gfi_envelope_rejects_malformed_labels_matched():
     ])
     assert parsed is not None
     assert parsed.labels_matched == ["good first issue", "E-easy"]
+    for bad_labels in (123, "good first issue", {"name": "good first issue"}, None):
+        assert labels._issue_label_names(bad_labels) == []

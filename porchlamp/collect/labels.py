@@ -96,8 +96,10 @@ def _parse_iso(value: Any) -> Optional[datetime]:
 
 def _issue_label_names(raw: Any) -> list[str]:
     """Label names from a recorded ``labels`` field (string or dict forms)."""
+    if not isinstance(raw, list):
+        return []
     names: list[str] = []
-    for entry in raw or []:
+    for entry in raw:
         if isinstance(entry, str):
             names.append(entry)
         elif isinstance(entry, dict) and isinstance(entry.get("name"), str):

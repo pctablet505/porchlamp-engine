@@ -415,6 +415,21 @@ def test_build_starter_issues_sanitization_and_adversarial_inputs(tmp_path):
                     "labels": ["good first issue"],
                     "title": "Upgrade react@18.3.0-canary and see https://example.org/x",
                 },
+                {
+                    "number": 13,
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-11-04T00:00:00Z",
+                    "labels": 123,  # non-list labels must not crash
+                },
+                {
+                    "number": 14,
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-11-04T00:00:00Z",
+                    "labels": ["good first issue"],
+                    "pull_request": {"url": "https://api.github.com/repos/org/alpha/pulls/14"},
+                },
             ],
         }),
         encoding="utf-8",
@@ -553,3 +568,71 @@ def test_export_with_gfi_data_renders_issues_finder_and_project_starter_issues(b
     (mut / "data" / SNAPSHOT / "issues.json").unlink()
     del_proj_errs = verify_static_export.verify_projects(db, mut, evidence_files=ev_files, log=lambda _line: None)["errors"]
     assert any("issues.json exists" in e for e in del_proj_errs), del_proj_errs[:5]
+
+
+def test_verify_issues_export_respects_display_limit_over_60_repos(tmp_path):
+    """Snapshots with >60 GFI repos cap initial SSR cards at ISSUES_DISPLAY_LIMIT (60) and pass _verify_issues_export."""
+    import subprocess
+
+    sid = "2026-11-10"
+    total = 65
+    board_rows = [
+        {"owner": "org", "name": f"repo-{i:03d}", "ecosystem": "pypi", "rank": i, "tier": "A"}
+        for i in range(1, total + 1)
+    ]
+    issues_repos = [
+        {
+            "owner": "org",
+            "name": f"repo-{i:03d}",
+            "eco": "pypi",
+            "rank": i,
+            "tier": "A",
+            "open_count": 1,
+            "labels_matched": ["good first issue"],
+            "issues": [{"number": 100 + i, "updated_at": "2026-11-05T00:00:00Z", "labels": ["good first issue"]}],
+        }
+        for i in range(1, total + 1)
+    ]
+    issues_doc = {"snapshot_id": sid, "repo_count": total, "issue_count": total, "repos": issues_repos}
+    site = tmp_path / "site-65"
+    (site / "data" / sid).mkdir(parents=True)
+    (site / "issues").mkdir(parents=True)
+    (site / "data" / sid / "issues.json").write_text(json.dumps(issues_doc), encoding="utf-8")
+    (site / "sitemap-pages.xml").write_text(
+        '<urlset><url><loc>https://porchlamp.org/issues/</loc></url></urlset>',
+        encoding="utf-8",
+    )
+    node = export_static.find_node()
+    assert node is not None
+    rendered_main = subprocess.run(
+        [
+            node, "--input-type=module", "-e",
+            "import fs from 'node:fs'; import { renderIssuesPage } from './web/app/views/issues.js'; "
+            "const doc = JSON.parse(fs.readFileSync(0, 'utf8')); process.stdout.write(renderIssuesPage(doc));",
+        ],
+        input=json.dumps(issues_doc),
+        text=True,
+        capture_output=True,
+        check=True,
+        cwd=export_static.REPO_ROOT,
+    ).stdout
+    shell = hub_pages.issues_page()
+    full_html = re.sub(
+        r'<main class="app-main" id="app-main" tabindex="-1">.*?</main>',
+        lambda _m: f'<main class="app-main" id="app-main" tabindex="-1">{rendered_main}\n    </main>',
+        shell,
+        count=1,
+        flags=re.S,
+    )
+    assert 'data-issues-page="true"' in full_html
+    (site / "issues" / "index.html").write_text(full_html, encoding="utf-8")
+
+    ledger = verify_static_export._Ledger()
+    verify_static_export._verify_issues_export(site, sid, {"balanced": {"rows": board_rows}}, 10, ledger)
+    assert ledger.errors == [], ledger.errors[:5]
+
+    # Removing the "Showing 60 of 65 matching projects." cap note must be caught.
+    (site / "issues" / "index.html").write_text(full_html.replace("Showing 60 of 65 matching projects.", ""), encoding="utf-8")
+    mut_ledger = verify_static_export._Ledger()
+    verify_static_export._verify_issues_export(site, sid, {"balanced": {"rows": board_rows}}, 10, mut_ledger)
+    assert any("showing cap note" in e for e in mut_ledger.errors), mut_ledger.errors[:5]
