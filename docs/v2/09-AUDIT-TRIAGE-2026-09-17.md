@@ -335,7 +335,7 @@ fixture was extended so both evidence kinds still fall inside the probed
 window rather than losing that coverage.
 
 The three p95 timing tests fail while this is written. That is host load from
-**another project** — AlgoTrading's pytest at 213 % and 186 % CPU on a 32-core
+**another background suite** on a 32-core
 box, load average 90.5 — not a regression: this change touches only
 `porchlamp/collect/governance.py`, while those tests import
 `porchlamp.core.params.governance` and `porchlamp.pillars.governance`, different modules

@@ -410,3 +410,6 @@ def test_the_lookup_page_loads_its_own_script_and_no_app() -> None:
     assert 'src="/lookup-page.js"' in html
     assert 'src="/app.js"' not in html
     assert '<link rel="canonical" href="https://porchlamp.org/lookup/">' in html
+    assert '<meta property="og:type" content="website">' in html
+    assert '<meta property="og:url" content="https://porchlamp.org/lookup/">' in html
+    assert '<meta name="twitter:card" content="summary_large_image">' in html

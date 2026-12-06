@@ -47,7 +47,30 @@ from porchlamp.snapshot.stats import STAR_BUCKETS, bucket_label
 SITE = "https://porchlamp.org"
 CC_BY_4 = "https://creativecommons.org/licenses/by/4.0/"
 GITHUB_REPO = "https://github.com/pctablet505/porchlamp"
+ENGINE_REPO = "https://github.com/pctablet505/porchlamp-engine"
+CHECK_REPO_URL = "https://github.com/pctablet505/porchlamp-check"
+LIST_REPO_URL = "https://github.com/pctablet505/open-source-projects-to-contribute-to"
+PERSONAL_SITE_URL = "https://pctablet505.github.io/"
+ZENODO_CONCEPT_DOI_URL = "https://doi.org/10.5281/zenodo.24886456"
+HF_DATASET_URL = "https://huggingface.co/datasets/pctablet505/porchlamp-open-source-responsiveness"
+KAGGLE_DATASET_URL = "https://www.kaggle.com/datasets/pctablet505/open-source-projects-ranked-by-pr-reply-rate"
 CREATOR_ID = f"{SITE}/#creator"
+
+
+def creator_jsonld() -> dict[str, Any]:
+    """Shared JSON-LD Person node linking the creator's public profiles."""
+    return {
+        "@type": "Person",
+        "@id": CREATOR_ID,
+        "name": "Rahul Kumar",
+        "alternateName": "pctablet505",
+        "url": "https://github.com/pctablet505",
+        "sameAs": [
+            PERSONAL_SITE_URL,
+            "https://huggingface.co/pctablet505",
+            "https://www.kaggle.com/pctablet505",
+        ],
+    }
 WEB_APP = Path(__file__).resolve().parents[2] / "web" / "app"
 #: The app's page with no text of its own, which every page of the site is built from (:func:`app_page`).
 APP_PAGE = WEB_APP / "404.html"
@@ -608,15 +631,15 @@ DEFAULT_ROBOTS = "index, follow, max-image-preview:large, max-snippet:-1, max-vi
 NOINDEX_ROBOTS = "noindex, follow"
 
 
-def _article_head(*, title: str, description: str, canonical: str, noindex: bool = False) -> str:
-    """The head tags of a page that a search or a link preview shows as an article: its author, canonical address,
+def _article_head(*, title: str, description: str, canonical: str, noindex: bool = False, og_type: str = "article") -> str:
+    """The head tags of a page that a search or a link preview shows as an article or web tool: its author, canonical address,
     robots rule and link previews."""
     robots = NOINDEX_ROBOTS if noindex else DEFAULT_ROBOTS
     return (
         '\n  <meta name="author" content="Rahul Kumar (pctablet505)">'
         f'\n  <link rel="canonical" href="{_a(canonical)}">'
         f'\n  <meta name="robots" content="{robots}">'
-        '\n  <meta property="og:type" content="article">'
+        f'\n  <meta property="og:type" content="{_a(og_type)}">'
         '\n  <meta property="og:locale" content="en_US">'
         '\n  <meta property="og:site_name" content="Porchlamp">'
         f'\n  <meta property="og:title" content="{_a(title)}">'
@@ -669,10 +692,7 @@ def report_jsonld(f: Facts, *, canonical: str, exported_on: date) -> dict:
     return {
         "@context": "https://schema.org",
         "@graph": [
-            {
-                "@type": "Person", "@id": CREATOR_ID, "name": "Rahul Kumar", "alternateName": "pctablet505",
-                "url": "https://github.com/pctablet505",
-            },
+            creator_jsonld(),
             {
                 "@type": "Article",
                 "@id": f"{canonical}#article",
@@ -692,6 +712,13 @@ def report_jsonld(f: Facts, *, canonical: str, exported_on: date) -> dict:
                 "name": f"Porchlamp open-source black holes: ranked projects (snapshot {f.snapshot_id})",
                 "description": description,
                 "url": canonical,
+                "identifier": ZENODO_CONCEPT_DOI_URL,
+                "sameAs": [
+                    ZENODO_CONCEPT_DOI_URL,
+                    HF_DATASET_URL,
+                    KAGGLE_DATASET_URL,
+                    GITHUB_REPO,
+                ],
                 "version": f"{f.snapshot_id} ({f.benchmark_version})",
                 "isAccessibleForFree": True,
                 "license": CC_BY_4,

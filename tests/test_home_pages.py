@@ -49,8 +49,10 @@ def test_the_generated_home_is_verified_and_reads_without_javascript(built, repo
     text = (site / "index.html").read_text(encoding="utf-8")
     graph = _ld(text)["@graph"]
     assert [n["@type"] for n in graph] == ["Person", "WebSite", "WebPage", "ItemList"]
-    website = graph[1]
-    assert website["alternateName"] == ["Porchlamp rankings"] and "potentialAction" not in website
+    person, website = graph[0], graph[1]
+    assert "https://pctablet505.github.io/" in person["sameAs"]
+    assert website["alternateName"] == ["Porchlamp rankings", "porchlamp.org", "Porch Lamp"] and "potentialAction" not in website
+    assert "https://github.com/pctablet505/porchlamp-check" in website["sameAs"]
     assert all(re.fullmatch(r"https://porchlamp\.org/projects/[a-z0-9._-]+/[a-z0-9._-]+/", i["url"]) for i in graph[3]["itemListElement"])
     # what a reader without JavaScript gets: the finding, the first page of rows, and the ten landing pages by address
     shown = visible_text(text)

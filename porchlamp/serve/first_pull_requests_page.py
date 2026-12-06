@@ -496,7 +496,9 @@ def lookup_page() -> str:
     description = rp.copy_js_string("LOOKUP_LEDE")
     canonical = f"{rp.SITE}{LOOKUP_PATH}"
     return rp.app_page(
-        title=title, description=description, head=f'\n  <link rel="canonical" href="{rp._a(canonical)}">', scripts=rp.PAGE_SCRIPTS["lookup"][1:],
+        title=title, description=description,
+        head=rp._article_head(title=title, description=description, canonical=canonical, og_type="website"),
+        scripts=rp.PAGE_SCRIPTS["lookup"][1:],
     )
 
 
@@ -525,7 +527,7 @@ def report_page(record: Mapping[str, Any], *, exported_on: date, frozen: bool = 
     return rp._with_ld(built, {
         "@context": "https://schema.org",
         "@graph": [
-            {"@type": "Person", "@id": rp.CREATOR_ID, "name": "Rahul Kumar", "alternateName": "pctablet505", "url": "https://github.com/pctablet505"},
+            rp.creator_jsonld(),
             {
                 "@type": "Article", "@id": f"{canonical}#article", "headline": record["sentences"]["title"], "description": description,
                 "url": canonical, "mainEntityOfPage": canonical, "datePublished": exported_on.isoformat(), "dateModified": exported_on.isoformat(),

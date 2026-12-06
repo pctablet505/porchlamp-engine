@@ -80,6 +80,9 @@ def test_render_readme_and_citation_cff_are_deterministic_and_exact():
     ten = {**SAMPLE_REPORT, "values": {**SAMPLE_REPORT["values"], "top100_overlap": "10"}}
     assert "and 10 of the\n  100 most-starred projects make the top 100." in pub_mod.render_readme(SAMPLE_SNAPSHOT, ten)
     assert "private" not in readme
+    assert "https://porchlamp.org/first-pull-requests/" in readme
+    assert "https://github.com/pctablet505/porchlamp-check" in readme
+    assert "https://doi.org/10.5281/zenodo.24886456" in readme
     assert (
         "The engine that collects the data is open source under the Apache License 2.0: "
         "https://github.com/pctablet505/porchlamp-engine ." in readme
@@ -95,6 +98,7 @@ def test_render_readme_and_citation_cff_are_deterministic_and_exact():
     cff = pub_mod.render_citation_cff(SAMPLE_SNAPSHOT, SAMPLE_REPORT)
     assert 'version: "2026-10-27"' in cff
     assert "date-released: 2026-10-27" in cff
+    assert "value: 10.5281/zenodo.24886456" in cff
     assert "1,442,863 pull requests from 227,260 outside contributors to 11,000 GitHub projects" in cff
 
 

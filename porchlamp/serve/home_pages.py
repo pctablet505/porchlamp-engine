@@ -17,14 +17,22 @@ from typing import Any, Mapping, Sequence
 
 from porchlamp.serve.project_pages import Copy, js_fixed, project_url
 from porchlamp.serve.report_pages import (
+    CHECK_REPO_URL,
     CITE_TITLE,
     CREATOR_ID,
     ECOSYSTEM_NAMES,
+    ENGINE_REPO,
+    GITHUB_REPO,
+    HF_DATASET_URL,
+    KAGGLE_DATASET_URL,
+    LIST_REPO_URL,
     SITE,
+    ZENODO_CONCEPT_DOI_URL,
     ReportError,
     _a,
     _with_ld,
     copy_js_map,
+    creator_jsonld,
     fmt_int,
 )
 
@@ -193,10 +201,11 @@ def home_jsonld(f: HomeFacts, title: str) -> dict:
     return {
         "@context": "https://schema.org",
         "@graph": [
-            {"@type": "Person", "@id": CREATOR_ID, "name": "Rahul Kumar", "alternateName": "pctablet505", "url": "https://github.com/pctablet505"},
+            creator_jsonld(),
             {
                 "@type": "WebSite", "@id": f"{SITE}/#website", "url": f"{SITE}/", "name": "Porchlamp",
-                "alternateName": ["Porchlamp rankings"],
+                "alternateName": ["Porchlamp rankings", "porchlamp.org", "Porch Lamp"],
+                "sameAs": [GITHUB_REPO, ENGINE_REPO, CHECK_REPO_URL, LIST_REPO_URL],
                 "description": (
                     "Open-source projects ranked by what happens to a stranger's pull request, not by stars. "
                     f"{fmt_int(f.total)} repositories evaluated across {_parameter_count(f)} parameters, {len(f.pillars)} pillars, "
@@ -292,12 +301,18 @@ def llms_txt(f: HomeFacts, *, first_pull_requests: bool = False) -> str:
         f"## Top {len(f.rows)} ranked projects (balanced lens, snapshot `{sid}`)",
         *(_row_line(r) for r in f.rows),
         "",
-        "## Data files",
+        "## Data files and mirrors",
+        f"- [Latest snapshot pointer]({SITE}/data/latest.json)",
         f"- [Snapshot provenance and hashes]({SITE}/data/{sid}/snapshot.json)",
         *(f"- [{persona_names[lens]} leaderboard (JSON)]({SITE}/data/{sid}/leaderboard-{lens}.json)" for lens in persona_names),
         f"- [Leverage and friction matrix (JSON)]({SITE}/data/{sid}/matrix.json)",
         f"- [Methodology (JSON)]({SITE}/data/{sid}/methodology.json)",
         f"- [Report (JSON)]({SITE}/data/{sid}/report.json)",
+        f"- [Zenodo dataset DOI (CC BY 4.0)]({ZENODO_CONCEPT_DOI_URL})",
+        f"- [Hugging Face dataset]({HF_DATASET_URL})",
+        f"- [Kaggle dataset]({KAGGLE_DATASET_URL})",
+        f"- [CLI and MCP server (`porchlamp-check`)]({CHECK_REPO_URL})",
+        f"- [Curated repository list (`open-source-projects-to-contribute-to`)]({LIST_REPO_URL})",
         f"- [Atom feed]({SITE}/feed.xml)",
         f"- [Sitemap index]({SITE}/sitemap.xml): [pages]({SITE}/sitemap-pages.xml) and [projects]({SITE}/sitemap-projects.xml)",
     ]
