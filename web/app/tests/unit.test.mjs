@@ -50,9 +50,10 @@ import { pointKey, SVG_MARKER_BUDGET, toSvgX, toSvgY, renderScatterSvg } from ".
 import { synthesizeRows } from "./synthetic-rows.js";
 import { shellKey as compareShellKey, shellShape as compareShellShape, renderShell as renderCompareShell, computeVerdict, formatCompareValue } from "../views/compare.js";
 import { renderDrawer, classifyKind, classifyKindForLens, findRow } from "../views/drawer.js";
-import { renderProject, renderPillarRadar, formatParameterValue, replyTimeText } from "../views/project.js";
+import { renderProject, renderPillarRadar, formatParameterValue, replyTimeText, githubNewcomerIssuesUrl } from "../views/project.js";
 import { OPENING_DAYS, answeredX, curveX, rangeAxis, renderFirstPullRequests, roundUp } from "../views/first_pull_requests.js";
 import { renderLookupPage, renderLookupResult } from "../views/lookup.js";
+import { filterIssueRepos, issuesStatusText, renderFilteredIssues, renderIssuesList, renderIssuesPage } from "../views/issues.js";
 import { commentKind, commentLength, oddsAt, parseLogin, readPullRequest, runLookup, summarize } from "../lookup.js";
 import {
   personaVisibleCount,
@@ -3125,6 +3126,7 @@ const EXPECTED_ROUTES = {
   report: ["/black-holes/", []],
   "first-pull-requests": ["/first-pull-requests/", []],
   lookup: ["/lookup/", []],
+  issues: ["/issues/", []],
   project: ["/projects/{owner}/{name}/", ["persona"]],
   notfound: [null, []],
 };
@@ -4461,7 +4463,7 @@ test("home: the lists are folded under one closed row, and every link stays insi
   assert.ok(html.indexOf("<summary") < html.indexOf("<a "), "the row comes before any link");
   assert.ok(html.indexOf("</summary>") < html.indexOf("<a "), "and every link is after it, inside the details");
   const hrefs = [...html.matchAll(/<a href="([^"]+)"/g)].map((m) => m[1]);
-  assert.equal(hrefs.length, 23 + Math.ceil(HOME_COUNTS.rated / RANKING_PAGE_SIZE), "no link lost by folding: 23 to the lists, one per page of the ranking");
+  assert.equal(hrefs.length, 24 + Math.ceil(HOME_COUNTS.rated / RANKING_PAGE_SIZE), "no link lost by folding: 24 to the lists, one per page of the ranking");
   assert.equal(new Set(hrefs).size, hrefs.length, "each link once");
   assert.equal(copy.HOME_BROWSE_SUMMARY, "Browse by ecosystem, lens or reply time");
 });
@@ -4477,6 +4479,7 @@ test("home: the browse block links the six ecosystem pages and the four lens pag
     ["/java/first-timers/", "Java"], ["/c-cpp/first-timers/", "C and C++"],
     ["/fastest-replies/", "All projects"], ["/rust/fastest-replies/", "Rust"], ["/python/fastest-replies/", "Python"],
     ["/javascript/fastest-replies/", "JavaScript"], ["/go/fastest-replies/", "Go"], ["/java/fastest-replies/", "Java"], ["/c-cpp/fastest-replies/", "C and C++"],
+    ["/issues/", copy.HOME_BROWSE_ISSUES_LINK],
   ]);
   assert.ok(html.includes(`<span class="browse-group-label">${copy.HOME_BROWSE_ECOSYSTEMS_LABEL}</span>`) && copy.HOME_BROWSE_ECOSYSTEMS_LABEL === "Browse by ecosystem:");
   assert.ok(html.includes(`<span class="browse-group-label">${copy.HOME_BROWSE_LENSES_LABEL}</span>`) && copy.HOME_BROWSE_LENSES_LABEL === "Browse by contributor lens:");
@@ -4799,9 +4802,15 @@ const LIST_COPY = [
   "NOT_RANKED_LIST_NAMES", "NOT_RANKED_LIST_PAGE_OF", "NOT_RANKED_LIST_REASONS", "NOT_RANKED_LIST_COUNT", "NOT_RANKED_LIST_TEST",
   "NOT_RANKED_LIST_ROW", "NOT_RANKED_LIST_ROW_BLACK_HOLE", "NOT_RANKED_LIST_PAGES_LABEL", "NOT_RANKED_LISTS_LABEL",
   "NOT_RANKED_LISTS_ITEM",
-  // empirical hub findings & Shields.io live JSON copy
+  // empirical hub findings, starter issues finder & Shields.io live JSON copy
   "HUB_FINDINGS_LABEL", "HUB_FINDINGS_ECOSYSTEM_SPEED", "HUB_FINDINGS_LIST_SPEED", "HUB_FINDINGS_SILENCE", "HUB_FINDINGS_LEADERS", "HUB_FINDINGS_SINGLE_LEADER", "HUB_FINDINGS_FASTEST_LEADER",
   "SHIELDS_BADGE_HEADING", "SHIELDS_BADGE_COPY_LABEL",
+  "HOME_BROWSE_ISSUES_LABEL", "HOME_BROWSE_ISSUES_LINK",
+  "ISSUES_H1", "ISSUES_LEDE", "ISSUES_FILTER_LABEL", "ISSUES_SEARCH_LABEL", "ISSUES_SEARCH_PLACEHOLDER",
+  "ISSUES_SORT_LABEL", "ISSUES_SORT_RANK", "ISSUES_SORT_REPLY", "ISSUES_EMPTY", "ISSUES_NONE_IN_SNAPSHOT",
+  "ISSUES_SUMMARY", "ISSUES_STATUS_COUNT", "ISSUES_SHOWING", "ISSUES_UPDATED_LABEL", "ISSUES_OPEN_COUNT",
+  "ISSUES_MORE_ON_GITHUB", "ISSUES_PROJECT_LINK", "ISSUES_REPLY_BADGE", "ISSUES_RANK_BADGE",
+  "PROJECT_STARTER_ISSUES_HEADING", "PROJECT_STARTER_ISSUES_INTRO", "PROJECT_STARTER_ISSUES_FINDER_LINK",
 ];
 /** copy.js's own strings that no view reads (its functions fill them): read from its source, as the verifier reads them. */
 const LIST_COPY_INTERNAL = ["UNRATED_COVERAGE_BELOW_FLOOR", "UNRATED_NO_RESPONSIVENESS"];
@@ -5550,6 +5559,11 @@ const ESCAPING_MODULES = {
   "views/project.js": () => {
     const rec = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
     rec.detail.owner = MARKUP;
+    rec.starter_issues = {
+      open_count: 1,
+      labels_matched: [MARKUP],
+      issues: [{ number: 1, updated_at: "2026-10-12T00:00:00Z", labels: [MARKUP] }],
+    };
     return projectHtml(rec, "page");
   },
   "views/report.js": () => {
@@ -5567,6 +5581,27 @@ const ESCAPING_MODULES = {
       ok: true,
       result: { login: "acme", read: 1, found: 1, silent: 0, typicalHours: 1, partial: false, rows: [{ repo: "a/b", number: 1, title: MARKUP, url: "https://github.com/a/b/pull/1", status: "merged", answerHours: 1, silentDays: null, asked: false }] },
     }),
+  "views/issues.js": () =>
+    renderIssuesPage(
+      {
+        snapshot_id: "2026-11-10",
+        repo_count: 1,
+        issue_count: 1,
+        repos: [
+          {
+            owner: MARKUP,
+            name: MARKUP,
+            eco: "pypi",
+            rank: 1,
+            tier: "A",
+            open_count: 1,
+            labels_matched: [MARKUP],
+            issues: [{ number: 1, updated_at: "2026-10-12T00:00:00Z", labels: [MARKUP], title: MARKUP }],
+          },
+        ],
+      },
+      { q: MARKUP },
+    ),
 };
 //: Modules that import the escape but draw nothing a test can make hostile: the app's one escaped text from data is
 //: the leaderboard's error banner, drawn inside boot(); the brand's words have no character to escape.
@@ -5893,5 +5928,98 @@ test("HC-006 & Shields: curated hub summary strip and Shields.io live endpoint b
   assert.match(md, /^\[!\[Porchlamp: .*\]\(https:\/\/img\.shields\.io\/endpoint\?url=https%3A%2F%2Fporchlamp\.org%2Fbadge%2Friverline%2Fhttpkit\.json\)\]\(https:\/\/porchlamp\.org\/projects\/riverline\/httpkit\/ "Porchlamp: .*"\)$/);
   const drawerHtml = renderDrawer(stateWithRepoDetail(FLAT_RATED_DETAIL), { siteBaseUrl: SITE_BASE });
   assert.ok(drawerHtml.includes('data-shields-copy="true"') && drawerHtml.includes('data-shields-markdown="true"'));
+});
+
+test("Good First Issues finder & project starter-issues card render, filter, and sort cleanly", () => {
+  const issuesDoc = {
+    snapshot_id: "2026-11-10",
+    repo_count: 2,
+    issue_count: 5,
+    repos: [
+      {
+        owner: "org", name: "slow-rank1", eco: "pypi", rank: 1, tier: "A", reply_h: 10.0, open_count: 3,
+        labels_matched: ["good first issue"],
+        issues: [{ number: 12, updated_at: "2026-10-20T00:00:00Z", labels: ["good first issue"], title: "Add tests" }],
+      },
+      {
+        owner: "org", name: "fast-rank5", eco: "crates", rank: 5, tier: "A", reply_h: 1.5, open_count: 2,
+        labels_matched: ["E-easy"],
+        issues: [{ number: 99, updated_at: "2026-10-21T00:00:00Z", labels: ["E-easy"] }],
+      },
+    ],
+  };
+  const pageHtml = renderIssuesPage(issuesDoc);
+  assert.ok(pageHtml.includes('data-issues-page="true"'));
+  assert.ok(pageHtml.includes('data-v="issues.repo_count">2</span>'));
+  assert.ok(pageHtml.includes('data-v="issues.issue_count">5</span>'));
+  assert.ok(pageHtml.includes("https://github.com/org/slow-rank1/issues/12"));
+  assert.ok(pageHtml.includes("Add tests"));
+
+  assert.deepEqual(filterIssueRepos(issuesDoc.repos, { eco: "crates" }).map((r) => r.name), ["fast-rank5"]);
+  assert.deepEqual(filterIssueRepos(issuesDoc.repos, { sort: "reply" }).map((r) => r.name), ["fast-rank5", "slow-rank1"]);
+  assert.deepEqual(filterIssueRepos(issuesDoc.repos, { q: "e-easy" }).map((r) => r.name), ["fast-rank5"]);
+  assert.ok(renderIssuesList(issuesDoc, { q: "no-match-zzz" }).includes(copy.ISSUES_EMPTY));
+  assert.ok(renderIssuesList({ repos: [] }).includes(copy.ISSUES_NONE_IN_SNAPSHOT));
+
+  const rec = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+  rec.starter_issues = {
+    open_count: 3,
+    labels_matched: ["good first issue"],
+    issues: [{ number: 42, updated_at: "2026-10-20T00:00:00Z", labels: ["good first issue"] }],
+  };
+  const projHtml = projectHtml(rec, "page");
+  assert.ok(projHtml.includes('id="starter-issues"'));
+  assert.ok(projHtml.includes('data-v="starter_issues.open_count">3</span>'));
+  assert.ok(projHtml.includes('data-v="starter_issues.issues.0.number">42</span>'));
+
+  // Adversarial numeric, label, and empty-snapshot edge cases.
+  const hostileDoc = {
+    snapshot_id: "2026-11-10",
+    repo_count: 2,
+    repos: [
+      {
+        owner: "org", name: "nan-reply", eco: null, rank: Number.NaN, tier: "A",
+        reply_h: Number.NaN, open_count: 2, labels_matched: [null],
+        issues: [{ number: "abc", labels: [null] }, { number: -5, labels: [] }, { number: 7, updated_at: "2026-13-01", labels: [null, "good first issue"] }],
+      },
+      {
+        owner: "org", name: "neg-reply", eco: "pypi", rank: 2, tier: "A",
+        reply_h: -1, open_count: 1, labels_matched: ['""'],
+        issues: [{ number: 8, updated_at: "2026-10-20T00:00:00Z", labels: [] }],
+      },
+    ],
+  };
+  const hostileHtml = renderIssuesPage(hostileDoc);
+  assert.ok(!hostileHtml.includes("NaN") && !hostileHtml.includes("undefined") && !hostileHtml.includes(">null<"), hostileHtml);
+  assert.ok(!hostileHtml.includes("-59 minutes"));
+  assert.ok(hostileHtml.includes('for="issues-eco"') && hostileHtml.includes("<noscript>"));
+  const sortedHostile = filterIssueRepos(hostileDoc.repos, { sort: "reply" });
+  assert.equal(sortedHostile.length, 2);
+
+  const emptyPageHtml = renderIssuesPage({ snapshot_id: "2026-11-10", repo_count: 0, issue_count: 0, repos: [] });
+  assert.ok(!emptyPageHtml.includes('class="issues-controls"'), "empty snapshot hides filter controls");
+  assert.ok(emptyPageHtml.includes(copy.ISSUES_NONE_IN_SNAPSHOT));
+
+  assert.equal(
+    githubNewcomerIssuesUrl("org", "repo", [null]),
+    "https://github.com/org/repo/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee",
+  );
+  assert.equal(
+    githubNewcomerIssuesUrl("org", "repo", ['""', 'good first\n"issue"']),
+    "https://github.com/org/repo/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20firstissue%22",
+  );
+
+  const filtered = renderFilteredIssues(issuesDoc, { eco: "crates" });
+  assert.equal(filtered.count, 1);
+  assert.equal(issuesStatusText(filtered.count), "1 matching project.");
+
+  const badDateRec = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+  badDateRec.starter_issues = {
+    open_count: 1,
+    labels_matched: [null],
+    issues: [{ number: -1, labels: [] }, { number: 5, updated_at: "2026-13-01", labels: [null, "good first issue"] }],
+  };
+  const badDateHtml = projectHtml(badDateRec, "page");
+  assert.ok(!badDateHtml.includes("undefined") && !badDateHtml.includes("NaN") && !badDateHtml.includes("label%3A%22null%22"));
 });
 

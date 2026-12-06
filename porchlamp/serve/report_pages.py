@@ -83,6 +83,7 @@ PAGE_SCRIPTS = {
     "project": ("/theme-init.js", "/back-forward.js"),
     "first_pull_requests": ("/theme-init.js", "/first-pull-requests-page.js"),
     "lookup": ("/theme-init.js", "/lookup-page.js"),
+    "issues": ("/theme-init.js", "/issues-page.js"),
 }
 
 CITE_TITLE = "Stars don't review pull requests: the state of open-source black holes"

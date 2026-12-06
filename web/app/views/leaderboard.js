@@ -449,6 +449,7 @@ export function renderBrowseLinks(rated = null) {
       link(routePath("fastest-replies"), copy.HOME_BROWSE_FASTEST_ALL),
       ...BROWSE_ECOSYSTEMS.map((key) => link(`/${copy.ECOSYSTEM_SLUGS[key]}/fastest-replies/`, ecosystemNames[key])),
     ]) +
+    line(copy.HOME_BROWSE_ISSUES_LABEL, [link(routePath("issues"), copy.HOME_BROWSE_ISSUES_LINK)]) +
     (pages
       ? `<div class="browse-group browse-pages" data-ranking-pages="true"><span class="browse-group-label">${rankingPagesLabel()}</span> ${rankingPageLinks(pages)}</div>`
       : "") +

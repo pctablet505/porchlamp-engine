@@ -292,3 +292,61 @@ def test_count_newcomer_issues_revalidates_recorded_envelope():
     assert labels.count_newcomer_issues(old, "2026-03-01T00:00:00+00:00", NOW) == 1
     assert labels.count_newcomer_issues([{"number": 1}], NOW.isoformat(), NOW) is None
     assert labels.count_newcomer_issues(None, None, NOW) is None
+
+
+def test_shape_issue_title_and_number_validation():
+    shaped = labels._shape_issue({
+        "number": 42,
+        "state": "open",
+        "assignee": None,
+        "updated_at": iso(1),
+        "labels": [{"name": "good first issue"}],
+        "title": "  Fix\n\tcrash   in parser  ",
+    })
+    assert shaped is not None
+    assert shaped["number"] == 42
+    assert shaped["title"] == "Fix crash in parser"
+
+    long_shaped = labels._shape_issue({
+        "number": 43,
+        "state": "open",
+        "assignee": None,
+        "updated_at": iso(1),
+        "labels": [],
+        "title": "x" * 200,
+    })
+    assert long_shaped is not None
+    assert len(long_shaped["title"]) == 160
+
+    for bad_title in ("", "   \n\t ", None, 123, ["title"]):
+        item = labels._shape_issue({
+            "number": 44,
+            "state": "open",
+            "assignee": None,
+            "updated_at": iso(1),
+            "labels": [],
+            "title": bad_title,
+        })
+        assert item is not None
+        assert "title" not in item
+
+    for bad_num in (True, False, 0, -5, "42", None):
+        assert labels._shape_issue({
+            "number": bad_num,
+            "state": "open",
+            "assignee": None,
+            "updated_at": iso(1),
+            "labels": [],
+        }) is None
+
+
+def test_parse_gfi_envelope_rejects_malformed_labels_matched():
+    for bad in (123, "good first issue", {"a": 1}, None):
+        assert labels.parse_gfi_envelope([{"gfi_newcomer_v2": True, "labels_matched": bad}]) is None
+    parsed = labels.parse_gfi_envelope([
+        {"gfi_newcomer_v2": True, "labels_matched": ["good first issue", 99, None, "E-easy"]},
+    ])
+    assert parsed is not None
+    assert parsed.labels_matched == ["good first issue", "E-easy"]
+    for bad_labels in (123, "good first issue", {"name": "good first issue"}, None):
+        assert labels._issue_label_names(bad_labels) == []

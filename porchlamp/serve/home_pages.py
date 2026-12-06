@@ -264,6 +264,7 @@ def llms_txt(
     first_pull_requests: bool = False,
     latest_pointer: bool = False,
     repos_index: bool = False,
+    issues_page: bool = False,
 ) -> str:
     """The site's summary for language models: the findings, the pages that read without JavaScript, the pillars and
     parameters, the top projects and the data files. Every number is the snapshot's."""
@@ -288,6 +289,7 @@ def llms_txt(
         f"- [The same report, frozen for citation (snapshot `{sid}`)]({f.report_frozen})",
         f"- [CSV of the {fmt_int(f.ranked)} ranked projects (CC BY 4.0)]({f.report_csv})",
         *([f"- [First pull requests: who answers and how long it takes]({SITE}/first-pull-requests/)"] if first_pull_requests else []),
+        *([f"- [Good first issues on responsive projects]({SITE}/issues/)"] if issues_page else []),
         f"- [Methodology: every gate, pillar, lens, weight and parameter]({SITE}/methodology/)",
         "",
         "## One page per ranked project (readable without JavaScript)",
@@ -310,6 +312,7 @@ def llms_txt(
         "## Data files and mirrors",
         *([f"- [Latest snapshot pointer]({SITE}/data/latest.json)"] if latest_pointer else []),
         *([f"- [Compact repository index (JSON)]({SITE}/data/{sid}/repos-index.json)"] if repos_index else []),
+        *([f"- [Starter issues index (JSON)]({SITE}/data/{sid}/issues.json)"] if issues_page else []),
         f"- [Snapshot provenance and hashes]({SITE}/data/{sid}/snapshot.json)",
         *(f"- [{persona_names[lens]} leaderboard (JSON)]({SITE}/data/{sid}/leaderboard-{lens}.json)" for lens in persona_names),
         f"- [Leverage and friction matrix (JSON)]({SITE}/data/{sid}/matrix.json)",

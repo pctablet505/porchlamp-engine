@@ -76,6 +76,7 @@ export const ROUTES = deepFreeze([
   {"id": "report", "path": "/black-holes/", "title": "Open-source black holes: do projects answer pull requests? | Porchlamp", "query": [], "shell": true},
   {"id": "first-pull-requests", "path": "/first-pull-requests/", "title": "In most open source projects we measured, one person gives most of the first answers | Porchlamp", "query": [], "shell": false},
   {"id": "lookup", "path": "/lookup/", "title": "Look up your pull requests | Porchlamp", "query": [], "shell": false},
+  {"id": "issues", "path": "/issues/", "title": "Good first issues on responsive projects | Porchlamp", "query": [], "shell": false},
   {"id": "project", "path": "/projects/{owner}/{name}/", "title": "{owner}/{name}: pull request response time and contributor experience | Porchlamp", "query": ["persona"], "shell": false},
   {"id": "notfound", "path": null, "title": "Page not found | Porchlamp", "query": [], "shell": false}
   // routes:end

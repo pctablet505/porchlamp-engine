@@ -27,7 +27,7 @@ import { renderCoverageBadge, renderQuadrant, renderTierCell } from "../componen
 import { PILLAR_ORDER } from "../components/table.js";
 import { escapeHtml as e } from "../escape.js";
 import { fill, hook } from "../components/fill.js";
-import { projectPath } from "../routes.js";
+import { projectPath, routePath } from "../routes.js";
 
 // ---- formatting: JavaScript formats, the Python verifier recomputes every hook and compares ----
 
@@ -48,7 +48,10 @@ const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})/;
 export function longDate(iso) {
   const day = ISO_DAY.exec(String(iso));
   if (!day) return String(iso);
-  return `${Number(day[3])} ${copy.MONTHS[Number(day[2]) - 1]} ${Number(day[1])}`;
+  const monthIdx = Number(day[2]) - 1;
+  const month = copy.MONTHS[monthIdx];
+  if (!month) return String(iso);
+  return `${Number(day[3])} ${month} ${Number(day[1])}`;
 }
 
 /** "17 April to 14 October 2026"; both years when they differ (project_pages.window_text). */
@@ -618,6 +621,64 @@ function integrityBlock(rec, mode, opts, ranked) {
   );
 }
 
+/** Direct GitHub issues search URL for a repository's open, unassigned newcomer issues. */
+export function githubNewcomerIssuesUrl(owner, name, labelsMatched = []) {
+  const base = `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/issues`;
+  let first = "";
+  if (Array.isArray(labelsMatched)) {
+    for (const raw of labelsMatched) {
+      if (typeof raw !== "string") continue;
+      const cleaned = raw.replace(/["\r\n]/g, "").trim();
+      if (cleaned) {
+        first = cleaned;
+        break;
+      }
+    }
+  }
+  if (!first) return `${base}?q=${encodeURIComponent("is:issue is:open no:assignee")}`;
+  const query = `is:issue is:open no:assignee label:"${first}"`;
+  return `${base}?q=${encodeURIComponent(query)}`;
+}
+
+function starterIssuesBlock(rec, mode) {
+  const si = rec.starter_issues;
+  if (!si || !Array.isArray(si.issues) || si.issues.length === 0) return "";
+  const validIssues = si.issues.filter((it) => it && Number.isInteger(it.number) && it.number > 0);
+  if (validIssues.length === 0) return "";
+  const d = rec.detail;
+  const tag = headings(mode).section;
+  const items = validIssues
+    .map((issue, i) => {
+      const num = issue.number;
+      const href = `https://github.com/${encodeURIComponent(d.owner)}/${encodeURIComponent(d.name)}/issues/${num}`;
+      const labels = (Array.isArray(issue.labels) ? issue.labels : [])
+        .filter((lb) => typeof lb === "string" && lb.trim())
+        .map((lb) => `<span class="issue-label">${e(lb.trim())}</span>`)
+        .join(" ");
+      const updated = typeof issue.updated_at === "string" && issue.updated_at
+        ? ` <span class="issue-updated">${e(copy.ISSUES_UPDATED_LABEL)} ${e(longDate(issue.updated_at))}</span>`
+        : "";
+      return (
+        `<li class="starter-issue-item">` +
+        `<a class="issue-number-link" href="${e(href)}" target="_blank" rel="noopener noreferrer">#${hook(`starter_issues.issues.${i}.number`, String(num))}</a>` +
+        (labels ? ` ${labels}` : "") +
+        updated +
+        `</li>`
+      );
+    })
+    .join("");
+  const openCount = Number.isInteger(si.open_count) && si.open_count > 0 ? si.open_count : validIssues.length;
+  const allHref = githubNewcomerIssuesUrl(d.owner, d.name, si.labels_matched);
+  return (
+    `<section class="project-card" id="starter-issues" aria-labelledby="starter-issues-h">` +
+    `<${tag} class="project-h2" id="starter-issues-h">${e(copy.PROJECT_STARTER_ISSUES_HEADING)}</${tag}>` +
+    `<p class="project-note">${fill(copy.PROJECT_STARTER_ISSUES_INTRO, { count: hook("starter_issues.open_count", fmtInt(openCount)) })}</p>` +
+    `<ul class="starter-issues-list">${items}</ul>` +
+    `<p class="project-note"><a href="${e(allHref)}" target="_blank" rel="noopener noreferrer">${e(copy.ISSUES_MORE_ON_GITHUB)}</a> · <a href="${e(routePath("issues"))}">${e(copy.PROJECT_STARTER_ISSUES_FINDER_LINK)}</a></p>` +
+    `</section>`
+  );
+}
+
 function similarBlock(rec, mode) {
   if (!rec.similar) return "";
   const tag = headings(mode).section;
@@ -654,6 +715,7 @@ export function renderProject(rec, opts = {}) {
     pillarsBlock(rec, mode) +
     parametersBlock(rec, mode, opts) +
     `<div class="project-pair">${personaBlock(rec, mode)}${integrityBlock(rec, mode, opts, ranked)}</div>` +
+    starterIssuesBlock(rec, mode) +
     similarBlock(rec, mode);
   return `<div class="project-view is-${mode}">${body}</div>`;
 }

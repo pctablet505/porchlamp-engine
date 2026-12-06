@@ -1131,6 +1131,8 @@ export const HOME_BROWSE_RANKING_LABEL = "The whole ranking, {page_size} project
 export const HOME_BROWSE_FIRST_TIMERS_LABEL = "First-time contributors by ecosystem:";
 export const HOME_BROWSE_FASTEST_LABEL = "Fastest first reply:";
 export const HOME_BROWSE_FASTEST_ALL = "All projects";
+export const HOME_BROWSE_ISSUES_LABEL = "Good first issues:";
+export const HOME_BROWSE_ISSUES_LINK = "Open newcomer issues on responsive projects";
 
 // --- The lists of the leaderboard at their own addresses (routes.js presets; views/leaderboard.js `listHead`) -------
 // No digit in any of these: every number fills a slot, a hook of id `list.<slot>` (tests/unit.test.mjs checks).
@@ -1700,3 +1702,28 @@ export const LOOKUP_NOT_ASKED_LINK = "more answers";
 export const LOOKUP_ASKING_HREF = "/first-pull-requests/#asking";
 export const LOOKUP_PROJECT_TYPICAL = "This project's typical first reply: {time}. {link}";
 export const LOOKUP_PROJECT_LINK = "{repo} on Porchlamp";
+
+// --- Good first issues finder (/issues/, views/issues.js) and project starter issues ---
+export const ISSUES_H1 = "Good first issues on responsive projects";
+export const ISSUES_LEDE = "Open, unassigned newcomer issues from ranked projects that answer outside pull requests.";
+export const ISSUES_FILTER_LABEL = "Filter starter issues";
+export const ISSUES_SEARCH_LABEL = "Search project or label";
+export const ISSUES_SEARCH_PLACEHOLDER = "Search owner/repo or label…";
+export const ISSUES_SORT_LABEL = "Order by";
+export const ISSUES_SORT_RANK = "Porchlamp rank";
+export const ISSUES_SORT_REPLY = "Fastest reply";
+export const ISSUES_EMPTY = "No starter issues match the current filter.";
+export const ISSUES_NONE_IN_SNAPSHOT = "No open newcomer issues are exported in this snapshot.";
+export const ISSUES_SUMMARY = "{repos} ranked projects with {issues} open, unassigned newcomer issues.";
+export const ISSUES_STATUS_COUNT_ONE = "1 matching project.";
+export const ISSUES_STATUS_COUNT = "{count} matching projects.";
+export const ISSUES_SHOWING = "Showing {shown} of {total} matching projects.";
+export const ISSUES_UPDATED_LABEL = "updated";
+export const ISSUES_OPEN_COUNT = "{count} open";
+export const ISSUES_MORE_ON_GITHUB = "All open newcomer issues on GitHub ↗";
+export const ISSUES_PROJECT_LINK = "Porchlamp record";
+export const ISSUES_REPLY_BADGE = "{time} median reply";
+export const ISSUES_RANK_BADGE = "Rank #{rank}";
+export const PROJECT_STARTER_ISSUES_HEADING = "Open starter issues";
+export const PROJECT_STARTER_ISSUES_INTRO = "{count} open, unassigned issues marked for newcomers when this snapshot was measured.";
+export const PROJECT_STARTER_ISSUES_FINDER_LINK = "Browse starter issues across all ranked projects →";
