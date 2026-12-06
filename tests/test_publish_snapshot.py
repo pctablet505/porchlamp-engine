@@ -80,9 +80,21 @@ def test_render_readme_and_citation_cff_are_deterministic_and_exact():
     ten = {**SAMPLE_REPORT, "values": {**SAMPLE_REPORT["values"], "top100_overlap": "10"}}
     assert "and 10 of the\n  100 most-starred projects make the top 100." in pub_mod.render_readme(SAMPLE_SNAPSHOT, ten)
     assert "private" not in readme
-    assert "https://porchlamp.org/first-pull-requests/" in readme
-    assert "https://github.com/pctablet505/porchlamp-check" in readme
-    assert "https://doi.org/10.5281/zenodo.24886456" in readme
+    stars_at = readme.find("\n## Stars don't review pull requests\n")
+    assert stars_at > 0
+    assert readme[:stars_at].count("https://") == 1, "keep at most one hero CTA link above the fold"
+    assert "**Open the ranking: https://porchlamp.org/**" in readme[:stars_at]
+    for url in (
+        "https://porchlamp.org/first-pull-requests/",
+        "https://porchlamp.org/black-holes/",
+        "https://porchlamp.org/methodology/",
+        "https://github.com/pctablet505/porchlamp-check",
+        "https://github.com/pctablet505/open-source-projects-to-contribute-to",
+        "https://doi.org/10.5281/zenodo.24886456",
+        "https://huggingface.co/datasets/pctablet505/porchlamp-open-source-responsiveness",
+        "https://www.kaggle.com/datasets/pctablet505/open-source-projects-ranked-by-pr-reply-rate",
+    ):
+        assert url in readme[stars_at:], url
     assert (
         "The engine that collects the data is open source under the Apache License 2.0: "
         "https://github.com/pctablet505/porchlamp-engine ." in readme
@@ -95,10 +107,20 @@ def test_render_readme_and_citation_cff_are_deterministic_and_exact():
     assert "https://github.com/pctablet505/porchlamp-engine/blob/main/CONTRIBUTING.md" in words
     assert "rebuilt at every publish, so a change made here would be overwritten" in words
 
+    import yaml
+
     cff = pub_mod.render_citation_cff(SAMPLE_SNAPSHOT, SAMPLE_REPORT)
-    assert 'version: "2026-10-27"' in cff
-    assert "date-released: 2026-10-27" in cff
-    assert "value: 10.5281/zenodo.24886456" in cff
+    parsed = yaml.safe_load(cff)
+    assert parsed["cff-version"] == "1.2.0"
+    assert parsed["type"] == "dataset"
+    assert parsed["version"] == "2026-10-27"
+    assert str(parsed["date-released"]) == "2026-10-27"
+    assert parsed["license"] == "CC-BY-4.0"
+    assert parsed["identifiers"] == [{
+        "type": "doi",
+        "value": "10.5281/zenodo.24886456",
+        "description": "Zenodo Concept DOI (resolves to the latest snapshot archive)",
+    }]
     assert "1,442,863 pull requests from 227,260 outside contributors to 11,000 GitHub projects" in cff
 
 

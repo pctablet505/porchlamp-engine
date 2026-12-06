@@ -714,7 +714,6 @@ def report_jsonld(f: Facts, *, canonical: str, exported_on: date) -> dict:
                 "url": canonical,
                 "identifier": ZENODO_CONCEPT_DOI_URL,
                 "sameAs": [
-                    ZENODO_CONCEPT_DOI_URL,
                     HF_DATASET_URL,
                     KAGGLE_DATASET_URL,
                     GITHUB_REPO,

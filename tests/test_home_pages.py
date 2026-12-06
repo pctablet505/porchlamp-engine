@@ -49,10 +49,20 @@ def test_the_generated_home_is_verified_and_reads_without_javascript(built, repo
     text = (site / "index.html").read_text(encoding="utf-8")
     graph = _ld(text)["@graph"]
     assert [n["@type"] for n in graph] == ["Person", "WebSite", "WebPage", "ItemList"]
-    person, website = graph[0], graph[1]
-    assert "https://pctablet505.github.io/" in person["sameAs"]
+    person, website, webpage = graph[0], graph[1], graph[2]
+    assert person["sameAs"] == [
+        "https://pctablet505.github.io/",
+        "https://huggingface.co/pctablet505",
+        "https://www.kaggle.com/pctablet505",
+    ]
     assert website["alternateName"] == ["Porchlamp rankings", "porchlamp.org", "Porch Lamp"] and "potentialAction" not in website
-    assert "https://github.com/pctablet505/porchlamp-check" in website["sameAs"]
+    assert "sameAs" not in website
+    assert webpage["relatedLink"] == [
+        "https://github.com/pctablet505/porchlamp",
+        "https://github.com/pctablet505/porchlamp-engine",
+        "https://github.com/pctablet505/porchlamp-check",
+        "https://github.com/pctablet505/open-source-projects-to-contribute-to",
+    ]
     assert all(re.fullmatch(r"https://porchlamp\.org/projects/[a-z0-9._-]+/[a-z0-9._-]+/", i["url"]) for i in graph[3]["itemListElement"])
     # what a reader without JavaScript gets: the finding, the first page of rows, and the ten landing pages by address
     shown = visible_text(text)
@@ -72,6 +82,25 @@ def test_the_generated_home_is_verified_and_reads_without_javascript(built, repo
     # a project is found by its address: llms.txt is read without JavaScript, so it names no search page
     assert "/check/" not in llms and "?q=" not in llms
     assert "To check a project, open https://porchlamp.org/projects/<owner>/<name>/ (lower case)." in llms
+    for expected_mirror in (
+        report_pages.ZENODO_CONCEPT_DOI_URL,
+        report_pages.HF_DATASET_URL,
+        report_pages.KAGGLE_DATASET_URL,
+        report_pages.CHECK_REPO_URL,
+        report_pages.LIST_REPO_URL,
+    ):
+        assert expected_mirror in llms
+    assert "https://porchlamp.org/data/latest.json" in llms
+    # Optional flags control /first-pull-requests/ and /data/latest.json cleanly without dangling links.
+    routes = export_static.app_routes()
+    data = site / "data" / SNAPSHOT
+    load = lambda name: json.loads((data / name).read_text(encoding="utf-8"))  # noqa: E731
+    facts = home_pages.home_facts(load("snapshot.json"), load("methodology.json"), load("report.json"),
+                                  load("leaderboard-balanced.json")["rows"], routes)
+    assert "https://porchlamp.org/data/latest.json" not in home_pages.llms_txt(facts, first_pull_requests=False, latest_pointer=False)
+    with_both = home_pages.llms_txt(facts, first_pull_requests=True, latest_pointer=True)
+    assert "https://porchlamp.org/first-pull-requests/" in with_both
+    assert "https://porchlamp.org/data/latest.json" in with_both
     feed = (site / "feed.xml").read_text(encoding="utf-8")
     assert "Low Priority" not in feed and "?tab=" not in feed and "?persona=" not in feed
 
@@ -206,7 +235,10 @@ def test_a_wrong_value_in_the_data_the_export_read_is_named(built, report_record
     load = lambda name: json.loads((data / name).read_text(encoding="utf-8"))  # noqa: E731
     facts = home_pages.home_facts(load("snapshot.json"), load("methodology.json"), report, load("leaderboard-balanced.json")["rows"],
                                   export_static.app_routes())
-    (copy_dir / "llms.txt").write_text(home_pages.llms_txt(facts), encoding="utf-8")
+    (copy_dir / "llms.txt").write_text(
+        home_pages.llms_txt(facts, latest_pointer=(copy_dir / "data" / "latest.json").is_file()),
+        encoding="utf-8",
+    )
     errors = _verify(db, copy_dir, report_record)["errors"]
     assert any("llms.txt" in e for e in errors), errors[:3]
 

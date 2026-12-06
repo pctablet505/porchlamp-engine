@@ -205,7 +205,6 @@ def home_jsonld(f: HomeFacts, title: str) -> dict:
             {
                 "@type": "WebSite", "@id": f"{SITE}/#website", "url": f"{SITE}/", "name": "Porchlamp",
                 "alternateName": ["Porchlamp rankings", "porchlamp.org", "Porch Lamp"],
-                "sameAs": [GITHUB_REPO, ENGINE_REPO, CHECK_REPO_URL, LIST_REPO_URL],
                 "description": (
                     "Open-source projects ranked by what happens to a stranger's pull request, not by stars. "
                     f"{fmt_int(f.total)} repositories evaluated across {_parameter_count(f)} parameters, {len(f.pillars)} pillars, "
@@ -220,6 +219,7 @@ def home_jsonld(f: HomeFacts, title: str) -> dict:
                     f"{fmt_int(f.total)} open-source projects by what happens to a stranger's pull request, not by stars."
                 ),
                 "isPartOf": {"@id": f"{SITE}/#website"}, "about": {"@id": f"{f.report_latest}#dataset"},
+                "relatedLink": [GITHUB_REPO, ENGINE_REPO, CHECK_REPO_URL, LIST_REPO_URL],
                 "inLanguage": "en", "dateModified": f.as_of,
             },
             {
@@ -258,7 +258,7 @@ def _row_line(r: Row) -> str:
             f"Tier `{r.tier}` · `{r.quadrant}`")
 
 
-def llms_txt(f: HomeFacts, *, first_pull_requests: bool = False) -> str:
+def llms_txt(f: HomeFacts, *, first_pull_requests: bool = False, latest_pointer: bool = False) -> str:
     """The site's summary for language models: the findings, the pages that read without JavaScript, the pillars and
     parameters, the top projects and the data files. Every number is the snapshot's."""
     sid, top = f.snapshot_id, f.rows[0]
@@ -302,7 +302,7 @@ def llms_txt(f: HomeFacts, *, first_pull_requests: bool = False) -> str:
         *(_row_line(r) for r in f.rows),
         "",
         "## Data files and mirrors",
-        f"- [Latest snapshot pointer]({SITE}/data/latest.json)",
+        *([f"- [Latest snapshot pointer]({SITE}/data/latest.json)"] if latest_pointer else []),
         f"- [Snapshot provenance and hashes]({SITE}/data/{sid}/snapshot.json)",
         *(f"- [{persona_names[lens]} leaderboard (JSON)]({SITE}/data/{sid}/leaderboard-{lens}.json)" for lens in persona_names),
         f"- [Leverage and friction matrix (JSON)]({SITE}/data/{sid}/matrix.json)",
