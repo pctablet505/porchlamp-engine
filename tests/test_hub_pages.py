@@ -144,8 +144,8 @@ def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampe
         '<script type="application/ld+json">{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[]}</script></head>',
         1,
     ).replace(
-        "</main>",
-        '<div class="hub-faq"></div></main>',
+        "</section>",
+        '<div class="hub-faq"></div></section>',
         1,
     )
     mut_py_path.write_text(mut_py_html, encoding="utf-8")

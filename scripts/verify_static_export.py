@@ -2773,7 +2773,7 @@ def _verify_hub_extras(
             ledger.equal(f"{address} emits no FAQPage JSON-LD", len(faq_lds), 0)
             ledger.equal(
                 f"{address} renders no hub-faq block",
-                bool(re.search(r'class="[^"]*\bhub-faq(?:-[a-z]+)?\b', view)),
+                bool(re.search(r'class="[^"]*\bhub-faq(?:-[a-z]+)?\b', html_text)),
                 False,
             )
 
