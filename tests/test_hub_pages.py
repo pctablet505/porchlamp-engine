@@ -636,3 +636,258 @@ def test_verify_issues_export_respects_display_limit_over_60_repos(tmp_path):
     mut_ledger = verify_static_export._Ledger()
     verify_static_export._verify_issues_export(site, sid, {"balanced": {"rows": board_rows}}, 10, mut_ledger)
     assert any("showing cap note" in e for e in mut_ledger.errors), mut_ledger.errors[:5]
+
+
+def test_sanitizer_rejects_forbidden_patterns_straddling_slice_boundary():
+    from porchlamp.collect import labels as gfi_labels
+
+    # Forbidden text straddling char 160 must be rejected BEFORE truncation (never leaking a prefix).
+    assert hub_pages._sanitize_issue_title("Fix bug " + "x" * 145 + " ghp_123456789012345678901234567890") is None
+    assert hub_pages._sanitize_issue_title("Fix bug " + "x" * 148 + " alice@secret.example.com") is None
+    assert hub_pages._sanitize_issue_title("Fix bug " + "x" * 148 + " /home/alice/project") is None
+    assert hub_pages._sanitize_issue_title("Fix bug " + "x" * 150 + " https://evil.example/x") is None
+    assert hub_pages._sanitize_newcomer_label("good first issue " + "x" * 45 + " PyPI") is None
+    # Post-slice truncation must never synthesize _BAD_TEXT ("nullity" -> "null") or lose the newcomer alias.
+    assert hub_pages._sanitize_newcomer_label("good first issue " + "x" * 42 + " nullity") is None
+    assert hub_pages._sanitize_newcomer_label("a" * 60 + " good first issue") is None
+    # Trailing space at slice boundary is stripped cleanly in both hub_pages and labels._shape_issue.
+    trimmed = hub_pages._sanitize_issue_title("a" * 159 + " " + "b" * 10)
+    assert trimmed == "a" * 159
+    shaped = gfi_labels._shape_issue({
+        "number": 1, "state": "open", "assignee": None, "updated_at": "2026-11-05T00:00:00Z",
+        "labels": [], "title": "a" * 159 + " " + "b" * 10,
+    })
+    assert shaped is not None and shaped["title"] == "a" * 159
+
+
+def test_build_maintainer_playbook_exact_v2_counterfactual_and_guards():
+    from porchlamp.core import constants
+    from porchlamp.core.params import PARAMS
+
+    # Unranked repos never get a playbook.
+    assert hub_pages.build_maintainer_playbook({"eligible": False, "rated": False}, []) is None
+    assert hub_pages.build_maintainer_playbook({"eligible": True, "rated": False}, []) is None
+
+    # Build a full 18-parameter evidence vector with controlled scores.
+    ev = []
+    scores_and_values = {
+        "ttfhr_hours": (40.0, 72.0),            # slow replies -> big responsiveness gain (+15% of 25% pillar = ~4.5 pts)
+        "dr90_decision_rate": (100.0, 0.9),
+        "mr_first_rate": (100.0, 0.9),
+        "gr14_ghost_rate": (60.0, 0.2),         # 20% ghost rate -> target 90.0
+        "ttm_p90_hours": (80.0, 48.0),
+        "dependents_deduped": (10.0, 5),        # criticality: NOT actionable!
+        "openssf_criticality": (10.0, 0.1),     # criticality: NOT actionable!
+        "downloads_monthly": (10.0, 500),       # criticality: NOT actionable!
+        "legal_ip": (25.0, "CORP_CLA"),         # corporate CLA -> target DCO (100.0)
+        "elephant_factor": (100.0, 5),
+        "promotion_ladder": (40.0, "AD_HOC"),   # AD_HOC -> target DOCUMENTED (75.0)
+        "pipeline_defenses": (90.0, 90.0),
+        "ai_posture": (85.0, "PROSCRIBED"),     # intentional policy: must NOT be recommended!
+        "substantive_review_rate": (100.0, 0.9),
+        "newcomer_issue_supply": (20.0, 2),     # 2 issues -> target 10 (100.0)
+        "newcomer_conversion": (100.0, 0.6),
+        "rr90_return_rate": (100.0, 0.6),
+        "dx": (90.0, 90.0),
+    }
+    for pid in constants.PARAM_INPUT_IDS:
+        sc, val = scores_and_values[pid]
+        ev.append({"param_id": pid, "pillar": PARAMS[pid].pillar, "measured": True, "score": sc, "value": val, "n": 20})
+    detail = {"eligible": True, "rated": True, "porchlamp": 68.0, "rank": 50}
+    pb = hub_pages.build_maintainer_playbook(detail, ev, max_actions=3)
+    assert pb is not None
+    action_ids = [a["param_id"] for a in pb["actions"]]
+    assert len(action_ids) == 3
+    # Top gains: legal_ip (+0.20 * 0.35 * 75 = +5.25), ttfhr_hours (+0.25 * 0.30 * 60 = +4.50), newcomer_issue_supply (+0.15 * 0.35 * 80 = +4.20)
+    assert action_ids == ["legal_ip", "ttfhr_hours", "newcomer_issue_supply"]
+    assert pb["actions"][0]["gain_points"] == 5.25
+    assert pb["actions"][1]["gain_points"] == 4.5
+    assert pb["actions"][2]["gain_points"] == 4.2
+    # Criticality and PROSCRIBED ai_posture must never appear even with max_actions=10.
+    all_pb = hub_pages.build_maintainer_playbook(detail, ev, max_actions=10)
+    assert all_pb is not None
+    all_ids = {a["param_id"] for a in all_pb["actions"]}
+    assert not (all_ids & {"dependents_deduped", "openssf_criticality", "downloads_monthly", "ai_posture"})
+    assert any(a["action_key"] == "promotion_ladder_documented" for a in all_pb["actions"])
+
+    # Already-perfect actionable metrics return None (no useless playbook card).
+    maxed_ev = [
+        {"param_id": pid, "pillar": PARAMS[pid].pillar, "measured": True, "score": 100.0, "value": "DCO" if pid == "legal_ip" else "VERIFIED", "n": 20}
+        for pid in constants.PARAM_INPUT_IDS
+    ]
+    assert hub_pages.build_maintainer_playbook(detail, maxed_ev) is None
+
+    # CLOSED promotion_ladder outranks DOCUMENTED in v2: must recommend VERIFIED (100), never DOCUMENTED (75).
+    closed_ev = [
+        {**row, "score": 10.0, "value": "CLOSED"} if row["param_id"] == "promotion_ladder" else row
+        for row in maxed_ev
+    ]
+    closed_pb = hub_pages.build_maintainer_playbook(detail, closed_ev)
+    assert closed_pb is not None
+    assert closed_pb["actions"][0]["action_key"] == "promotion_ladder_verified"
+
+    # Coverage-capped repo (75% coverage -> ceiling B) with >=3 capped actions must NEVER leak internal "capped" keys.
+    capped_ev = []
+    for pid in constants.PARAM_INPUT_IDS:
+        pillar = PARAMS[pid].pillar
+        if pillar == "criticality":
+            capped_ev.append({"param_id": pid, "pillar": pillar, "measured": False, "score": None, "value": None, "n": 0, "unmeasured_reason": "third_party_gap"})
+        elif pid in ("ttfhr_hours", "dr90_decision_rate", "mr_first_rate"):
+            capped_ev.append({"param_id": pid, "pillar": pillar, "measured": True, "score": 40.0, "value": 72.0, "n": 20})
+        else:
+            capped_ev.append({"param_id": pid, "pillar": pillar, "measured": True, "score": 90.0, "value": "VERIFIED" if pid == "promotion_ladder" else "DCO", "n": 20})
+    capped_pb = hub_pages.build_maintainer_playbook(detail, capped_ev, max_actions=3)
+    assert capped_pb is not None
+    assert capped_pb.get("tier_ceiling") == "B"
+    assert len(capped_pb["actions"]) == 3
+    assert all("capped" not in a for a in capped_pb["actions"])
+
+
+def test_load_previous_snapshot_index_and_snapshot_delta(tmp_path):
+    prev_site = tmp_path / "prev-site"
+    prev_data = prev_site / "data" / "2026-09-14"
+    prev_data.mkdir(parents=True)
+    (prev_site / "data" / "latest.json").write_text(json.dumps({"snapshot_id": "2026-09-14"}), encoding="utf-8")
+    # Build repos-index.json with the real hub_pages.build_repos_index() generator (emits status="rated").
+    real_index = hub_pages.build_repos_index(
+        {
+            ("org", "alpha"): {"owner": "org", "name": "alpha", "ecosystem": "pypi", "eligible": True, "rated": True, "rank": 15, "porchlamp": 70.0, "tier": "B"},
+            ("org", "gated"): {"owner": "org", "name": "gated", "ecosystem": "pypi", "eligible": False, "rated": False, "gate_reason": "black_hole"},
+        },
+        {
+            "balanced": {
+                "rows": [
+                    {"owner": "org", "name": "alpha", "ecosystem": "pypi", "rank": 15, "porchlamp": 70.0, "tier": "B", "first_reply_hours": 12.5, "first_reply_n": 20},
+                ],
+            },
+        },
+        bucket_fn=lambda _o, _n: "00",
+        snapshot_id="2026-09-14",
+        min_n=10,
+    )
+    assert real_index["repos"]["org/alpha"]["status"] == "rated"
+    (prev_data / "repos-index.json").write_text(json.dumps(real_index), encoding="utf-8")
+    loaded = hub_pages.load_previous_snapshot_index(prev_site, current_snapshot_id="2026-10-14")
+    assert loaded is not None
+    prev_sid, by_slug = loaded
+    assert prev_sid == "2026-09-14" and list(by_slug) == ["org/alpha"]
+    # Same or older current_snapshot_id must never load a same-day or future snapshot.
+    assert hub_pages.load_previous_snapshot_index(prev_site, current_snapshot_id="2026-09-14") is None
+    assert hub_pages.load_previous_snapshot_index(prev_site, current_snapshot_id="2026-08-14") is None
+    # When latest.json matches current_snapshot_id, fall back to the newest earlier directory!
+    (prev_site / "data" / "latest.json").write_text(json.dumps({"snapshot_id": "2026-10-14"}), encoding="utf-8")
+    fb_older = hub_pages.load_previous_snapshot_index(prev_site, current_snapshot_id="2026-10-14")
+    assert fb_older is not None and fb_older[0] == "2026-09-14"
+    (prev_site / "data" / "latest.json").write_text(json.dumps({"snapshot_id": "2026-09-14"}), encoding="utf-8")
+
+    delta = hub_pages.build_snapshot_delta(
+        {"eligible": True, "rated": True, "snapshot_id": "2026-10-14", "rank": 10, "porchlamp": 74.25},
+        [{"param_id": "ttfhr_hours", "measured": True, "value": 8.0, "n": 18}],
+        prev_sid,
+        by_slug["org/alpha"],
+    )
+    assert delta == {
+        "previous_snapshot_id": "2026-09-14",
+        "previous_rank": 15,
+        "rank_delta": 5,
+        "previous_score": 70.0,
+        "score_delta": 4.25,
+        "previous_tier": "B",
+        "reply_hours_delta": -4.5,
+    }
+    # Invalid calendar dates, unranked details, and same/future prev_sid rejected cleanly.
+    assert hub_pages.build_snapshot_delta({"eligible": True, "rated": True, "rank": 10, "porchlamp": 74.25}, [], "2026-13-99", by_slug["org/alpha"]) is None
+    assert hub_pages.build_snapshot_delta({"eligible": False, "rated": False, "rank": 10, "porchlamp": 74.25}, [], prev_sid, by_slug["org/alpha"]) is None
+    assert hub_pages.build_snapshot_delta({"eligible": True, "rated": True, "snapshot_id": "2026-09-14", "rank": 10, "porchlamp": 74.25}, [], "2026-09-14", by_slug["org/alpha"]) is None
+
+    # Verifier _expected_project_hooks must never crash on invalid calendar dates or unknown playbook action keys.
+    words, labels = verify_static_export._project_copy()
+    synth_detail = {
+        "eligible": True, "rated": True, "snapshot_id": "2026-10-14", "raw_hash": None,
+        "rank": 1, "porchlamp": 80.0, "coverage": 0.9, "tier": "A", "tier_ceiling": None,
+        "quadrant": "Sweet Spot", "leverage": None, "friction": None,
+        "leverage_coverage": None, "friction_coverage": None,
+        **{f"p_{p}": None for p in ("responsiveness", "criticality", "governance", "rigor", "accessibility")},
+        **{f"c_{p}": 0.0 for p in ("responsiveness", "criticality", "governance", "rigor", "accessibility")},
+    }
+    bad_hooks = verify_static_export._expected_project_hooks(
+        synth_detail,
+        [], None, None, None, words, labels,
+        playbook={"actions": [{"action_key": "unknown_key", "gain_points": 5.0, "projected_score": 85.0}]},
+        snapshot_delta={"previous_snapshot_id": "2026-02-30", "previous_rank": 2, "rank_delta": 1, "previous_score": 75.0, "score_delta": 5.0},
+    )
+    assert not any(k.startswith(("playbook.", "delta.")) for k in bad_hooks)
+
+    # Fallback to leaderboard-balanced.json when repos-index.json is absent.
+    (prev_data / "repos-index.json").unlink()
+    (prev_data / "leaderboard-balanced.json").write_text(
+        json.dumps({"rows": [{"owner": "Org", "name": "Beta", "rank": 3, "porchlamp": 82.0, "tier": "A", "first_reply_hours": 4.0, "first_reply_n": 15}]}),
+        encoding="utf-8",
+    )
+    fallback = hub_pages.load_previous_snapshot_index(prev_site, current_snapshot_id="2026-10-14")
+    assert fallback is not None and "org/beta" in fallback[1]
+
+
+def test_export_with_previous_site_renders_playbook_and_deltas_and_verifies(built, tmp_path):
+    site, db, stats_path, _stats, _holes = built
+    bal = json.loads((site / "data" / SNAPSHOT / "leaderboard-balanced.json").read_text(encoding="utf-8"))["rows"]
+    first = bal[0]
+    # Build a synthetic previous published site from the previous month using real build_repos_index schema ("rated").
+    prev_site = tmp_path / "prev-published"
+    (prev_site / "projects" / first["owner"].lower() / first["name"].lower()).mkdir(parents=True)
+    (prev_site / "projects" / first["owner"].lower() / first["name"].lower() / "index.html").write_text("<html></html>", encoding="utf-8")
+    prev_data = prev_site / "data" / "2026-09-14"
+    prev_data.mkdir(parents=True)
+    (prev_site / "data" / "latest.json").write_text(json.dumps({"snapshot_id": "2026-09-14"}), encoding="utf-8")
+    (prev_data / "repos-index.json").write_text(
+        json.dumps({
+            "snapshot_id": "2026-09-14",
+            "count": 1,
+            "repos": {
+                f"{first['owner']}/{first['name']}".lower(): {
+                    "status": "rated",
+                    "rank": first["rank"] + 4,
+                    "score": round(max(0.0, first["porchlamp"] - 3.5), 2),
+                    "tier": "B",
+                    "reply_h": 14.0,
+                    "reply_n": 20,
+                }
+            },
+        }),
+        encoding="utf-8",
+    )
+    out = tmp_path / "site-delta"
+    export_static.export(db, out, stats_path, snapshot_dir=site.parent / "snapshot", data_dir=site.parent / "data", previous_site=prev_site)
+
+    proj_path = out / "projects" / first["owner"].lower() / first["name"].lower() / "index.html"
+    proj_html = proj_path.read_text(encoding="utf-8")
+    assert 'id="changes"' in proj_html
+    assert 'data-v="delta.rank_delta">4</span>' in proj_html
+    assert 'data-v="delta.previous_snapshot_date">14 September 2026</span>' in proj_html
+    # At least one ranked project in the fixture has actionable headroom and renders #playbook.
+    all_pages = list((out / "projects").rglob("index.html"))
+    playbook_pages = [p for p in all_pages if 'id="playbook"' in p.read_text(encoding="utf-8")]
+    assert playbook_pages, "expected at least one ranked project page to render #playbook"
+
+    from porchlamp.serve.app import PinnedEvidenceFiles
+
+    ev_files = PinnedEvidenceFiles(site.parent / "snapshot", site.parent / "data")
+    assert verify_static_export.verify_projects(db, out, evidence_files=ev_files, previous_site=prev_site, log=lambda _line: None)["errors"] == []
+
+    # Planted mutations on #changes and #playbook must fail verify_projects.
+    mut = tmp_path / "site-delta-mut"
+    shutil.copytree(out, mut)
+    mut_first = mut / "projects" / first["owner"].lower() / first["name"].lower() / "index.html"
+    mut_first.write_text(
+        mut_first.read_text(encoding="utf-8").replace('data-v="delta.rank_delta">4</span>', 'data-v="delta.rank_delta">99</span>', 1),
+        encoding="utf-8",
+    )
+    pb_rel = playbook_pages[0].relative_to(out)
+    mut_pb = mut / pb_rel
+    mut_pb.write_text(
+        re.sub(r'(data-v="playbook\.actions\.0\.gain_points">)[^<]+(</span>)', r'\g<1>99.99\g<2>', mut_pb.read_text(encoding="utf-8"), count=1),
+        encoding="utf-8",
+    )
+    errs = verify_static_export.verify_projects(db, mut, evidence_files=ev_files, previous_site=prev_site, log=lambda _line: None)["errors"]
+    assert any("delta.rank_delta" in e for e in errs), errs[:5]
+    assert any("playbook.actions.0.gain_points" in e for e in errs), errs[:5]

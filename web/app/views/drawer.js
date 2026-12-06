@@ -185,6 +185,9 @@ export function renderDrawer(state, opts = {}) {
     standings: extras ? extras.standings : null,
     similar: extras ? extras.similar : null,
     starter_issues: extras ? extras.starter_issues : null,
+    playbook: extras ? extras.playbook : null,
+    // Snapshot deltas track balanced rank/score; omit them under another persona lens to avoid mixing lenses.
+    snapshot_delta: activePersona === "balanced" && extras ? extras.snapshot_delta : null,
   };
   const body = renderProject(record, {
     mode: "panel",

@@ -1103,7 +1103,9 @@ def test_the_export_writes_the_answer_standings_and_similar_projects_into_ranked
     assert with_extras == ranked and len(records) > len(ranked)
     for key in sorted(with_extras)[:40]:
         record = records["/".join(key)]
-        assert set(record) == {"detail", "evidence", "answer", "standings", "similar"}
+        assert {"detail", "evidence", "answer", "standings", "similar"} <= set(record) <= {
+            "detail", "evidence", "answer", "standings", "similar", "playbook", "starter_issues", "snapshot_delta",
+        }
         standings = {lens: project_index.standing(lens, record["detail"]) for lens in project_pages.LENS_ORDER}
         assert record["standings"] == {lens: {"rank": s.rank, "total": s.total, "reason": s.reason} for lens, s in standings.items()}
         assert record["answer"][-2] == project_pages.rank_sentence(standings["balanced"])
@@ -1143,7 +1145,9 @@ def _expected_hooks(record: dict, mode: str) -> dict[str, str]:
     standings = {lens: (s["rank"], s["total"], s["reason"]) for lens, s in record["standings"].items()} if record.get("standings") else None
     answer = " ".join(record["answer"]) if record.get("answer") else None
     return verify_static_export._expected_project_hooks(
-        record["detail"], record["evidence"], standings, record.get("similar"), answer, words, labels, mode=mode)
+        record["detail"], record["evidence"], standings, record.get("similar"), answer, words, labels, mode=mode,
+        starter_issues=record.get("starter_issues"), playbook=record.get("playbook"), snapshot_delta=record.get("snapshot_delta"),
+    )
 
 
 def _holed(**evidence) -> dict:

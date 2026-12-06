@@ -131,7 +131,7 @@ def _shape_issue(record: Any) -> Optional[dict]:
     }
     title = record.get("title")
     if isinstance(title, str):
-        clean_title = " ".join(title.split())[:160]
+        clean_title = " ".join(title.split())[:160].rstrip()
         if clean_title:
             shaped["title"] = clean_title
     return shaped

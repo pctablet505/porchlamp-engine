@@ -5564,6 +5564,19 @@ const ESCAPING_MODULES = {
       labels_matched: [MARKUP],
       issues: [{ number: 1, updated_at: "2026-10-12T00:00:00Z", labels: [MARKUP] }],
     };
+    rec.playbook = {
+      current_score: 70,
+      current_tier: "B",
+      tier_ceiling: MARKUP,
+      actions: [{ param_id: "ttfhr_hours", action_key: "ttfhr_hours", gain_points: 4.5, projected_score: 74.5, projected_tier: MARKUP }],
+    };
+    rec.snapshot_delta = {
+      previous_snapshot_id: "2026-09-14",
+      previous_rank: 20,
+      rank_delta: 5,
+      previous_score: 65.5,
+      score_delta: 4.5,
+    };
     return projectHtml(rec, "page");
   },
   "views/report.js": () => {
@@ -6021,5 +6034,95 @@ test("Good First Issues finder & project starter-issues card render, filter, and
   };
   const badDateHtml = projectHtml(badDateRec, "page");
   assert.ok(!badDateHtml.includes("undefined") && !badDateHtml.includes("NaN") && !badDateHtml.includes("label%3A%22null%22"));
+});
+
+test("Maintainer playbook & snapshot deltas render hooks, guard hostile inputs, and stay hidden on unranked records", () => {
+  const rec = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+  rec.playbook = {
+    current_score: 68.0,
+    current_tier: "B",
+    tier_ceiling: "A",
+    actions: [
+      { param_id: "ttfhr_hours", pillar: "responsiveness", action_key: "ttfhr_hours", gain_points: 4.5, projected_score: 72.5, projected_tier: "A" },
+      { param_id: "ai_posture", pillar: "rigor", action_key: "ai_posture", gain_points: 2.25, projected_score: 70.25 },
+    ],
+  };
+  rec.snapshot_delta = {
+    previous_snapshot_id: "2026-09-14",
+    previous_rank: 20,
+    rank_delta: 5,
+    previous_score: 65.5,
+    score_delta: 2.5,
+    reply_hours_delta: -3.5,
+  };
+  const pageHtml = projectHtml(rec, "page");
+  assert.ok(pageHtml.includes('id="playbook"') && pageHtml.includes('id="changes"'));
+  assert.ok(pageHtml.includes('data-v="playbook.actions.0.gain_points">4.50</span>'));
+  assert.ok(pageHtml.includes('data-v="playbook.actions.0.projected_score">72.50</span>'));
+  assert.ok(pageHtml.includes('data-v="playbook.actions.0.projected_tier">A</span>'));
+  assert.ok(pageHtml.includes('data-v="playbook.tier_ceiling">A</span>'));
+  assert.ok(pageHtml.includes('data-v="delta.previous_snapshot_date">14 September 2026</span>'));
+  assert.ok(pageHtml.includes('data-v="delta.rank_delta">5</span>'));
+  assert.ok(pageHtml.includes('data-v="delta.score_delta">+2.50</span>'));
+  assert.ok(pageHtml.includes('data-v="delta.reply_hours_delta">3.5 hours</span>'));
+  assert.ok(pageHtml.includes("faster"));
+  // Separating whitespace between .playbook-action and .playbook-gain (DEF-15).
+  assert.ok(pageHtml.includes('</span> <span class="playbook-gain">'));
+
+  // Downward rank, unchanged reply, and panel mode headings (h3).
+  const downRec = structuredClone(rec);
+  downRec.snapshot_delta = {
+    previous_snapshot_id: "2026-09-14", previous_rank: 10, rank_delta: -2,
+    previous_score: 70.0, score_delta: -1.25, reply_hours_delta: 0,
+  };
+  const panelHtml = projectHtml(downRec, "panel");
+  assert.ok(panelHtml.includes('<h3 class="project-h2" id="changes-h">'));
+  assert.ok(panelHtml.includes('data-v="delta.score_delta">-1.25</span>'));
+  assert.ok(panelHtml.includes("Down") && panelHtml.includes("Unchanged"));
+
+  // Drawer omits balanced #changes when another persona lens is active, and keeps it on balanced.
+  const drawerBase = stateWithRepoDetail(FLAT_RATED_DETAIL);
+  const repoKey = `${FLAT_RATED_DETAIL.owner}/${FLAT_RATED_DETAIL.name}`;
+  const withDelta = {
+    ...drawerBase,
+    projectExtrasByKey: { [repoKey]: { answer: null, standings: null, similar: null, starter_issues: null, playbook: null, snapshot_delta: rec.snapshot_delta, recordFile: null } },
+  };
+  assert.ok(renderDrawer({ ...withDelta, persona: "balanced" }).includes('id="changes"'));
+  assert.ok(!renderDrawer({ ...withDelta, persona: "first_timer" }).includes('id="changes"'));
+
+  // Unranked (black hole) record suppresses playbook and changes even if attached.
+  const bh = structuredClone(PROJECT_RECORDS["3b1b__manim"]);
+  bh.playbook = rec.playbook;
+  bh.snapshot_delta = rec.snapshot_delta;
+  const bhHtml = projectHtml(bh, "page");
+  assert.ok(!bhHtml.includes('id="playbook"') && !bhHtml.includes('id="changes"'));
+
+  // Invalid calendar dates with otherwise VALID numbers must be rejected (no "30 February" or bogus card).
+  for (const badDate of ["2026-11-00", "2026-02-30", "2026-04-31", "2026-13-01", "2026-09-14<img src=x>"]) {
+    const badRec = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+    badRec.snapshot_delta = { previous_snapshot_id: badDate, previous_rank: 5, rank_delta: 1, previous_score: 70.0, score_delta: 2.0 };
+    assert.ok(!projectHtml(badRec, "page").includes('id="changes"'), `invalid date ${badDate} must suppress #changes`);
+  }
+
+  // Hostile numeric inputs never crash or render NaN/Infinity/undefined/-0.00.
+  const hostile = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+  hostile.playbook = {
+    actions: [
+      { action_key: "unknown_key", gain_points: 5, projected_score: 75 },
+      { action_key: "ttfhr_hours", gain_points: Number.NaN, projected_score: 75 },
+      { action_key: "ttfhr_hours", gain_points: 1e21, projected_score: 75 },
+      { action_key: "ttfhr_hours", gain_points: 5, projected_score: -50 },
+    ],
+  };
+  hostile.snapshot_delta = {
+    previous_snapshot_id: "2026-09-14",
+    previous_rank: 5,
+    rank_delta: 0,
+    previous_score: -0.001,
+    score_delta: 2.0,
+  };
+  const hostileHtml = projectHtml(hostile, "page");
+  assert.ok(!hostileHtml.includes('id="playbook"') && !hostileHtml.includes('id="changes"'));
+  assert.ok(!hostileHtml.includes("NaN") && !hostileHtml.includes("Infinity") && !hostileHtml.includes("undefined"));
 });
 

@@ -1877,10 +1877,32 @@ def _black_hole_hooks(detail: dict) -> dict[str, str]:
     return hooks
 
 
+_JS_MAX_SAFE_INT = (1 << 53) - 1
+
+
+def _is_valid_iso_date(value: Any) -> bool:
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _signed_js_fixed(value: float, places: int) -> str:
+    abs_text = _js_fixed(abs(value), places)
+    zero_text = "0" if places == 0 else f"0.{'0' * places}"
+    if abs_text == zero_text:
+        return abs_text
+    return f"+{abs_text}" if value > 0 else f"-{abs_text}"
+
+
 def _expected_project_hooks(
     detail: dict, evidence: Optional[list[dict]], standings: Optional[dict[str, tuple[Optional[int], int, Optional[str]]]],
     similar: Optional[list[dict]], answer: Optional[str], words: dict[str, Any], labels: dict[str, dict[str, str]],
     *, mode: str = "page", starter_issues: Optional[dict] = None,
+    playbook: Optional[dict] = None, snapshot_delta: Optional[dict] = None,
 ) -> dict[str, str]:
     """Every value the project view (``views/project.js``) prints for a record (a ``data-v`` hook), as it formats it, from
     the API's own record and evidence and, for a ranked project, its lens standings (``(rank, total, reason)`` per
@@ -1968,6 +1990,62 @@ def _expected_project_hooks(
             hooks["starter_issues.open_count"] = f"{open_count:,}"
             for i, item in enumerate(valid_items):
                 hooks[f"starter_issues.issues.{i}.number"] = str(item["number"])
+    if ranked and isinstance(playbook, dict) and isinstance(playbook.get("actions"), list):
+        from porchlamp.serve import report_pages as rp
+
+        known_actions = rp.copy_js_map("PLAYBOOK_ACTION_LABELS")
+        valid_actions = [
+            a for a in playbook["actions"]
+            if isinstance(a, dict)
+            and isinstance(a.get("action_key"), str)
+            and a["action_key"] in known_actions
+            and isinstance(a.get("gain_points"), (int, float))
+            and not isinstance(a.get("gain_points"), bool)
+            and math.isfinite(a["gain_points"])
+            and 0.0 < float(a["gain_points"]) <= 100.0
+            and isinstance(a.get("projected_score"), (int, float))
+            and not isinstance(a.get("projected_score"), bool)
+            and math.isfinite(a["projected_score"])
+            and 0.0 <= float(a["projected_score"]) <= 100.0
+        ]
+        if valid_actions:
+            for i, action in enumerate(valid_actions):
+                hooks[f"playbook.actions.{i}.gain_points"] = _js_fixed(float(action["gain_points"]), 2)
+                hooks[f"playbook.actions.{i}.projected_score"] = _js_fixed(abs(float(action["projected_score"])), 2)
+                if isinstance(action.get("projected_tier"), str) and action["projected_tier"].strip():
+                    hooks[f"playbook.actions.{i}.projected_tier"] = action["projected_tier"].strip()
+            if isinstance(playbook.get("tier_ceiling"), str) and playbook["tier_ceiling"].strip():
+                hooks["playbook.tier_ceiling"] = playbook["tier_ceiling"].strip()
+    if ranked and isinstance(snapshot_delta, dict):
+        prev_sid = snapshot_delta.get("previous_snapshot_id")
+        prev_rank = snapshot_delta.get("previous_rank")
+        rank_delta = snapshot_delta.get("rank_delta")
+        score_delta = snapshot_delta.get("score_delta")
+        prev_score = snapshot_delta.get("previous_score")
+        if (
+            _is_valid_iso_date(prev_sid)
+            and type(prev_rank) is int and 0 < prev_rank <= _JS_MAX_SAFE_INT
+            and type(rank_delta) is int and abs(rank_delta) <= _JS_MAX_SAFE_INT
+            and isinstance(score_delta, (int, float)) and not isinstance(score_delta, bool)
+            and math.isfinite(score_delta) and abs(float(score_delta)) <= 100.0
+            and isinstance(prev_score, (int, float)) and not isinstance(prev_score, bool)
+            and math.isfinite(prev_score) and 0.0 <= float(prev_score) <= 100.0
+        ):
+            hooks["delta.previous_snapshot_date"] = _long_date(prev_sid)
+            hooks["delta.previous_rank"] = f"{prev_rank:,}"
+            if rank_delta != 0:
+                hooks["delta.rank_delta"] = f"{abs(rank_delta):,}"
+            hooks["delta.score_delta"] = _signed_js_fixed(float(score_delta), 2)
+            hooks["delta.previous_score"] = _js_fixed(abs(float(prev_score)), 2)
+            r_delta = snapshot_delta.get("reply_hours_delta")
+            if (
+                isinstance(r_delta, (int, float))
+                and not isinstance(r_delta, bool)
+                and math.isfinite(r_delta)
+                and abs(r_delta) < 1e12
+                and r_delta != 0
+            ):
+                hooks["delta.reply_hours_delta"] = _reply_time(abs(float(r_delta)))
     return hooks
 
 
@@ -2054,7 +2132,11 @@ def _verify_stub(
     ledger.equal(f"{rel} reason banner", [html.unescape(b) for b in banner], [_expected_banner(detail, context["floor"], gate_copy, unrated_copy)])
     ledger.equal(f"{rel} says it is not ranked, with the snapshot's date", re.findall(r'<p class="project-lede">(.*?)</p>', main, re.S),
                  [f'{context["lede"]}'.replace("{date}", f'<span data-v="detail.snapshot_date">{_long_date(sid)}</span>')])
-    ledger.equal(f"{rel} prints no rank, answer or rating", [m for m in ("project-answer", "key-facts-card", 'id="rating"', 'id="similar"') if m in main], [])
+    ledger.equal(
+        f"{rel} prints no rank, answer or rating",
+        [m for m in ("project-answer", "key-facts-card", 'id="rating"', 'id="similar"', 'id="playbook"', 'id="changes"') if m in main],
+        [],
+    )
     before = ledger.checked
     _compare_hooks(ledger, rel, page.hooks, _expected_project_hooks(detail, evidence, None, None, None, context["words"], context["labels"]))
     found_bad = _BAD_TEXT.search(_plain(main).replace(key, "").replace(name, ""))
@@ -2236,6 +2318,12 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
                 ):
                     issues_by_repo[(entry["owner"], entry["name"])] = entry
 
+    prev_snapshot = (
+        hub_pages.load_previous_snapshot_index(previous_site, current_snapshot_id=sid, min_n=min_n["ttfhr_hours"])
+        if previous_site is not None
+        else None
+    )
+
     titles, canonicals, descriptions, hooks_checked = [], [], [], 0
     for (owner, name), (detail, evidence) in records.items():
         rel = f"projects/{owner.lower()}/{name.lower()}/index.html"
@@ -2293,12 +2381,23 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
         near = sorted((q for q in by_eco[detail["ecosystem"]] if q != here), key=lambda q: (abs(q - here), q))[:5]
         similar = [ranked[q] for q in sorted(near)]
         repo_starter = issues_by_repo.get((owner, name))
+        repo_playbook = hub_pages.build_maintainer_playbook(detail, evidence)
+        repo_delta = None
+        if prev_snapshot is not None:
+            prev_sid, prev_by_slug = prev_snapshot
+            prior_entry = prev_by_slug.get(f"{owner}/{name}".lower())
+            if prior_entry is not None:
+                repo_delta = hub_pages.build_snapshot_delta(
+                    detail, evidence, prev_sid, prior_entry, min_n=min_n["ttfhr_hours"]
+                )
         before = ledger.checked
         _compare_hooks(
             ledger, who, page.hooks,
             _expected_project_hooks(
                 detail, evidence, standings, similar, answer, words, labels,
                 starter_issues=repo_starter,
+                playbook=repo_playbook,
+                snapshot_delta=repo_delta,
             ),
         )
         hooks_checked += ledger.checked - before
@@ -2315,10 +2414,18 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
         anchors |= {f"parameters-{row['pillar']}" for row in evidence}
         if repo_starter:
             anchors.add("starter-issues")
+        if repo_playbook:
+            anchors.add("playbook")
+        if repo_delta:
+            anchors.add("changes")
         for missing in sorted(anchors - page.ids):
             ledger.errors.append(f"{who}: no element with id {missing!r}")
         if not repo_starter:
             ledger.equal(f"{who} has no starter-issues section", "starter-issues" in page.ids, False)
+        if not repo_playbook:
+            ledger.equal(f"{who} has no playbook section", "playbook" in page.ids, False)
+        if not repo_delta:
+            ledger.equal(f"{who} has no changes section", "changes" in page.ids, False)
 
         # the links: home, GitHub, Compare, the ecosystem's page, the record's file, the methodology, the issue form, and
         # the similar projects' pages under their names
