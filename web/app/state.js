@@ -232,6 +232,9 @@ export function defaultState() {
     // kept in memory until the page reloads, so reopening a drawer never spends the visitor's
     // GitHub allowance twice: "owner/name" -> { status: "loading" } | { status: "done", outcome, atMs }.
     liveCheckByKey: {},
+    // Opt-in reply samples for repositories outside the snapshot (web/app/lookup.js::runLiveReplySample),
+    // kept in memory per repository until page reload.
+    liveReplyByKey: {},
 
     selectedRepoKey: null, // "owner/name" — J/K cursor; survives patches (keyed, not index-based)
     announcement: "", // aria-live polite text
@@ -1157,6 +1160,18 @@ export function reduce(state, action) {
         if (!next[canonicalKey]) next[canonicalKey] = entry;
       }
       return { ...state, liveCheckByKey: next };
+    }
+    case "LIVE_REPLY_LOADING": {
+      const entry = { status: "loading" };
+      const next = { ...state.liveReplyByKey, [action.key]: entry };
+      if (action.canonicalKey && action.canonicalKey !== action.key) next[action.canonicalKey] = entry;
+      return { ...state, liveReplyByKey: next };
+    }
+    case "LIVE_REPLY_DONE": {
+      const entry = { status: "done", outcome: action.outcome };
+      const next = { ...state.liveReplyByKey, [action.key]: entry };
+      if (action.canonicalKey && action.canonicalKey !== action.key) next[action.canonicalKey] = entry;
+      return { ...state, liveReplyByKey: next };
     }
 
     // ------------------------------------------------------------ Matrix (B)

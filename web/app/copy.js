@@ -648,6 +648,78 @@ export function liveCheckAnnouncement(outcome) {
   }
   return `Live check done: ${passed} of ${run.length} checks pass.`;
 }
+export const LIVE_REPLY_HEADING = "Recent pull request replies";
+export const LIVE_REPLY_BUTTON_LABEL = "Sample recent PR replies";
+export const LIVE_REPLY_LOADING_TEXT = "Reading recent pull request timelines\u2026";
+export const LIVE_REPLY_DISCLAIMER =
+  "Sample of recent outside pull requests from GitHub. This is not a Porchlamp score or a full 180-day measurement.";
+export const LIVE_REPLY_NO_REPLIES = "No human replies in sample";
+const LIVE_REPLY_TOO_RECENT = "None old enough (under 14 days)";
+export const LIVE_REPLY_FACT_LABELS = Object.freeze({
+  sampled: "Outside PRs read",
+  median: "Median first reply",
+  noReply14d: "No reply in 14 days",
+  status: "Outcomes",
+});
+export function liveReplyNoteText(count, available) {
+  const prNoun = count === 1 ? "outside pull request timeline" : "outside pull request timelines";
+  const reqNoun = count === 1 ? "request" : "requests";
+  const scope = available > count ? ` (newest ${count} of ${available} found)` : "";
+  return `Reads up to ${count} recent ${prNoun}${scope} directly from GitHub: ${count} of your 60 hourly ${reqNoun} (plus a free allowance check). Nothing is sent to Porchlamp.`;
+}
+function safeNonNegInt(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : 0;
+}
+export function liveReplySampledValue(sampled, available, partial, failedCount = 0) {
+  const s = safeNonNegInt(sampled);
+  const a = Math.max(safeNonNegInt(available), s);
+  const f = safeNonNegInt(failedCount);
+  if (partial && f > 0) return `${s} of ${a} (allowance limit, ${f} failed)`;
+  if (partial) return `${s} of ${a} (allowance limit)`;
+  if (f > 0) return `${s} of ${a} (${f} failed)`;
+  if (a > s) return `${s} of ${a} recent`;
+  return String(s);
+}
+export function liveReplyNoReply14dValue(count, eligible, pct) {
+  const e = safeNonNegInt(eligible);
+  if (!e) return LIVE_REPLY_TOO_RECENT;
+  const c = Math.min(safeNonNegInt(count), e);
+  return `${c} of ${e} (${pct || "0%"})`;
+}
+export function liveReplyStatusValue(counts) {
+  const src = counts && typeof counts === "object" ? counts : {};
+  const merged = safeNonNegInt(src.merged);
+  const answered = safeNonNegInt(src.answered);
+  const silent = safeNonNegInt(src.silent);
+  const closed = safeNonNegInt(src.closed);
+  const withdrawn = safeNonNegInt(src.withdrawn);
+  const closedQuiet = safeNonNegInt(src.closedQuiet);
+  const parts = [];
+  if (merged > 0) parts.push(`${merged} merged`);
+  if (answered > 0) parts.push(`${answered} answered`);
+  if (silent > 0) parts.push(`${silent} waiting`);
+  if (closed > 0) parts.push(`${closed} closed`);
+  if (withdrawn > 0) parts.push(`${withdrawn} withdrawn`);
+  if (closedQuiet > 0) parts.push(`${closedQuiet} closed without reply`);
+  return parts.length ? parts.join(", ") : MISSING_VALUE;
+}
+export function liveReplyFootText(isoTime, requests, partial, failedCount = 0) {
+  const when = typeof isoTime === "string" && isoTime.length >= 16 ? `${isoTime.slice(0, 10)} ${isoTime.slice(11, 16)} UTC` : MISSING_VALUE;
+  const req = safeNonNegInt(requests);
+  const f = safeNonNegInt(failedCount);
+  const reqNoun = req === 1 ? "request" : "requests";
+  const parts = [`Sampled ${when}, spending ${req} of your hourly ${reqNoun} to api.github.com (plus a free allowance check).`];
+  if (partial) parts.push("Stopped early when your hourly GitHub allowance ran out.");
+  if (f > 0) parts.push(`${f} timeline ${f === 1 ? "request" : "requests"} could not be read.`);
+  return parts.join(" ");
+}
+export function liveReplyAnnouncement(outcome) {
+  if (!outcome || !outcome.ok) return liveErrorText(outcome && outcome.error);
+  const r = outcome.result && typeof outcome.result === "object" ? outcome.result : null;
+  if (!r) return liveErrorText({ kind: "http" });
+  const sampled = safeNonNegInt(r.sampled);
+  return `Live reply sample done: read ${sampled} outside pull ${sampled === 1 ? "request" : "requests"}.`;
+}
 export function drawerErrorText(endpoint, status, detail) {
   const base = `Could not load evidence from ${endpoint} (status ${status}).`;
   return detail ? `${base} ${appendSentence(detail)}` : base;

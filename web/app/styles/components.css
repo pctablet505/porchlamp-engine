@@ -1435,6 +1435,31 @@ input.control::placeholder {
   color: var(--text-secondary);
 }
 
+.live-reply-section {
+  width: 100%;
+  margin-top: var(--space-xs);
+  padding-top: var(--space-sm);
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-sm);
+}
+
+.live-reply-title {
+  margin: 0;
+  font-size: var(--text-body-lg);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.live-reply-result {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
 /* The project view's cards sit on the page ground inside the drawer, so they read as cards on its surface. */
 .drawer .project-card {
   background: var(--bg-base);

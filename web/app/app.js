@@ -88,6 +88,7 @@ import {
 } from "./views/notranked.js";
 import { renderDrawer, classifyKindForLens } from "./views/drawer.js";
 import { parseRepoSlug, runLiveCheck } from "./livecheck.js";
+import { runLiveReplySample } from "./lookup.js";
 import { renderKeymapOverlay, actionForKeyEvent } from "./components/keymap.js";
 import { computeVisibleRange, rowKey, ROW_HEIGHT_PX, CARD_HEIGHT_PX, sortDirectionLabel, sortColumnLabel, syncHeaderSortDom, isPlainLeftClick, noReplyColumnLabel } from "./components/table.js";
 import {
@@ -1286,6 +1287,7 @@ export function boot(win = window, doc = document) {
         // exists after a re-render; when the button was replaced by the status
         // line or result, fall back to its enclosing `[data-live-check-region]`.
         else if (doc.activeElement.matches?.("[data-live-check]")) restoreSelector = "[data-live-check]";
+        else if (doc.activeElement.matches?.("[data-live-reply-sample]")) restoreSelector = "[data-live-reply-sample]";
         else if (doc.activeElement.matches?.("[data-live-open]")) restoreSelector = "[data-live-open]";
         else if (doc.activeElement.closest?.("[data-live-check-region]")) restoreSelector = "[data-live-check-region]";
         else if (doc.activeElement.tagName === "SUMMARY") {
@@ -1299,7 +1301,7 @@ export function boot(win = window, doc = document) {
           restoreSummaryIndex >= 0
             ? drawerRoot.querySelectorAll("summary")[restoreSummaryIndex]
             : drawerRoot.querySelector(restoreSelector) ||
-              ((restoreSelector === "[data-live-check]" || restoreSelector === "[data-live-open]")
+              ((restoreSelector === "[data-live-check]" || restoreSelector === "[data-live-reply-sample]" || restoreSelector === "[data-live-open]")
                 ? drawerRoot.querySelector("[data-live-check-region]")
                 : null);
         (target || drawerRoot.querySelector("[data-drawer-close]"))?.focus();
@@ -1565,6 +1567,38 @@ export function boot(win = window, doc = document) {
       const open = parseRepoSlug(store.getState().repo || "");
       // Error banners carry `role="alert"` and are announced by the browser; announce only a completed check.
       if (outcome.ok && open && `${open.owner}/${open.name}` === key) announce(copy.liveCheckAnnouncement(outcome));
+    });
+  }
+
+  /**
+   * Opt-in second step inside a completed live check: reads timelines of up to
+   * 15 recent outside PRs directly from api.github.com. Runs ONLY when the
+   * visitor clicks `[data-live-reply-sample]`.
+   */
+  function startLiveReplySample(rawKey) {
+    const slug = parseRepoSlug(rawKey);
+    if (!slug) return;
+    const key = `${slug.owner}/${slug.name}`;
+    const state = store.getState();
+    const checkEntry = state.liveCheckByKey[key];
+    if (!checkEntry || !checkEntry.outcome || !checkEntry.outcome.ok) return;
+    const fullName = checkEntry.outcome.result && checkEntry.outcome.result.repo ? checkEntry.outcome.result.repo.fullName : "";
+    const canonicalSlug = fullName ? parseRepoSlug(fullName) : null;
+    const target = canonicalSlug || slug;
+    const canonicalKey = canonicalSlug ? `${canonicalSlug.owner}/${canonicalSlug.name}` : undefined;
+    const existing = state.liveReplyByKey[key];
+    const existingCanonical = canonicalKey ? state.liveReplyByKey[canonicalKey] : undefined;
+    if ((existing && existing.status === "loading") || (existingCanonical && existingCanonical.status === "loading")) return;
+    const recentPulls = (checkEntry.outcome.result && checkEntry.outcome.result.recentPulls) || [];
+    store.dispatch({ type: "LIVE_REPLY_LOADING", key, canonicalKey });
+    const fetchImpl = typeof win.fetch === "function" ? win.fetch.bind(win) : undefined;
+    runLiveReplySample(target.owner, target.name, recentPulls, { fetchImpl }).then((outcome) => {
+      store.dispatch({ type: "LIVE_REPLY_DONE", key, canonicalKey, outcome });
+      const open = parseRepoSlug(store.getState().repo || "");
+      const openKey = open ? `${open.owner}/${open.name}` : "";
+      if (outcome.ok && (openKey === key || (canonicalKey && openKey === canonicalKey))) {
+        announce(copy.liveReplyAnnouncement(outcome));
+      }
     });
   }
 
@@ -2105,6 +2139,11 @@ export function boot(win = window, doc = document) {
     const liveCheckBtn = evt.target.closest("[data-live-check]");
     if (liveCheckBtn) {
       startLiveCheck(liveCheckBtn.dataset.liveCheck);
+      return;
+    }
+    const liveReplyBtn = evt.target.closest("[data-live-reply-sample]");
+    if (liveReplyBtn) {
+      startLiveReplySample(liveReplyBtn.dataset.liveReplySample);
       return;
     }
     const liveOpenBtn = evt.target.closest("[data-live-open]");

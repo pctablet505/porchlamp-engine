@@ -42,6 +42,7 @@ def test_the_numbers_are_the_engines() -> None:
     assert js_number("SUBSTANTIVE_COMMENT_MIN_CHARS") == constants.SUBSTANTIVE_COMMENT_MIN_CHARS
     assert js_number("SUBSTANTIVE_COMMENT_CJK_WEIGHT") == constants.SUBSTANTIVE_COMMENT_CJK_WEIGHT
     assert js_number("ASK_AFTER_HOURS") == fpr.ASK_AFTER_HOURS
+    assert js_number("LIVE_REPLY_DEADLINE_DAYS") == constants.GATE5_RESPONSE_DEADLINE_DAYS
 
 
 def test_the_maintainer_associations_are_the_engines() -> None:

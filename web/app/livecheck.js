@@ -494,6 +494,29 @@ export function pullFactsFrom(res) {
   return { rows, complete: rows.length < LIVE_PR_SAMPLE };
 }
 
+/**
+ * Minimal per-PR records retained from the live check's already-fetched `/pulls`
+ * page so an opt-in reply sample can read their timelines without fetching `/pulls` again.
+ */
+export function samplePullsFrom(res) {
+  if (!res || !res.ok) return [];
+  const list = Array.isArray(res.data) ? res.data : [];
+  return list.map((pr) => {
+    const user = pr && pr.user && typeof pr.user === "object" ? pr.user : {};
+    return {
+      number: num(pr && pr.number),
+      state: str(pr && pr.state),
+      draft: pr?.draft === true,
+      createdAt: str(pr && pr.created_at),
+      closedAt: str(pr && pr.closed_at),
+      mergedAt: str(pr && pr.merged_at),
+      association: str(pr && pr.author_association),
+      login: str(user.login),
+      type: str(user.type),
+    };
+  });
+}
+
 // --------------------------------------------------------------------- //
 // The network (the only impure part)
 // --------------------------------------------------------------------- //
@@ -619,6 +642,7 @@ export async function runLiveCheck(owner, name, { fetchImpl, now = new Date(), i
       result: {
         repo,
         checks: evaluateLiveGates(facts, now),
+        recentPulls: samplePullsFrom(pullsRes),
         checkedAt: now.toISOString(),
         requests: LIVE_REQUESTS_PER_CHECK + (meta.redirected ? 1 : 0),
       },
