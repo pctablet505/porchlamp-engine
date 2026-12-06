@@ -2713,8 +2713,8 @@ def _verify_hub_extras(
     min_n: int,
     ledger: "_Ledger",
 ) -> None:
-    """Verify ``hubs.json``, ``hub.*`` hooks, ``FAQPage`` JSON-LD, ``/data/latest.json``, and ``badge/<owner>/<name>.json``."""
-    from porchlamp.serve import hub_pages, report_pages
+    """Verify ``hubs.json``, ``hub.*`` hooks, ``/data/latest.json``, and ``badge/<owner>/<name>.json``."""
+    from porchlamp.serve import hub_pages
 
     hubs_path = site / "data" / sid / "hubs.json"
     if hubs_path.is_file():
@@ -2729,12 +2729,13 @@ def _verify_hub_extras(
         ledger.equal("hubs.json covers every curated hub", sorted(got_hubs), sorted(expected_hubs))
         fields = [
             "ranked", "measured_reply", "median_reply_text", "fast_24h_share_text",
-            "median_no_reply_text", "top_repo", "fastest_repo", "faq",
+            "median_no_reply_text", "top_repo", "fastest_repo",
         ]
         if report is not None:
             fields.extend(["judged_text", "black_holes_text", "black_hole_share_text"])
         for address, want in expected_hubs.items():
             got = got_hubs.get(address) or {}
+            ledger.equal(f"hubs.json {address} has no faq key", "faq" in got, False)
             for field in fields:
                 ledger.equal(f"hubs.json {address} {field}", got.get(field), want.get(field))
             html_text = pages.get(address)
@@ -2754,25 +2755,17 @@ def _verify_hub_extras(
                     expected_hooks.update({
                         "hub.top_repo": want["top_repo"],
                         "hub.top_reply": want["top_reply_text"] or "",
-                        "hub.fastest_repo": want["fastest_repo"],
-                        "hub.fastest_reply": want["fastest_reply_text"] or "",
                     })
+                    if want["top_repo"] != want["fastest_repo"]:
+                        expected_hooks.update({
+                            "hub.fastest_repo": want["fastest_repo"],
+                            "hub.fastest_reply": want["fastest_reply_text"] or "",
+                        })
                 _compare_hooks(ledger, f"{address} hub", hub_hooks, expected_hooks)
-            want_faq = want.get("faq") or []
-            if want_faq:
-                lds = [json.loads(m) for m in re.findall(r'<script type="application/ld\+json">\s*(.*?)\s*</script>', html_text, re.S)]
-                faq_lds = [d for d in lds if d.get("@type") == "FAQPage"]
-                ledger.equal(f"{address} has one FAQPage JSON-LD", len(faq_lds), 1)
-                if faq_lds:
-                    ledger.equal(
-                        f"{address} FAQPage JSON-LD matches expected hubs",
-                        faq_lds[0],
-                        hub_pages.faq_jsonld(want_faq, f"{report_pages.SITE}{address}"),
-                    )
-                faq_dts = [html.unescape(m) for m in re.findall(r"<dt>(.*?)</dt>", view, re.S)]
-                faq_dds = [html.unescape(m) for m in re.findall(r"<dd>(.*?)</dd>", view, re.S)]
-                ledger.equal(f"{address} visible FAQ questions match", faq_dts, [item["q"] for item in want_faq])
-                ledger.equal(f"{address} visible FAQ answers match", faq_dds, [item["a"] for item in want_faq])
+            lds = [json.loads(m) for m in re.findall(r'<script type="application/ld\+json">\s*(.*?)\s*</script>', html_text, re.S)]
+            faq_lds = [d for d in lds if d.get("@type") == "FAQPage"]
+            ledger.equal(f"{address} emits no FAQPage JSON-LD", len(faq_lds), 0)
+            ledger.equal(f"{address} renders no hub-faq block", "hub-faq" in view, False)
 
     latest_ptr = site / "data" / "latest.json"
     if latest_ptr.is_file():

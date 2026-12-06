@@ -1171,15 +1171,15 @@ export const COLUMN_FIRST_REPLY = "First reply (median)";
 export const COLUMN_NO_REPLY = "No reply in {deadline_days} days";
 /** A median's sample: the first-reply cell's title, and a second line of it on the fastest-reply lists. */
 export const REPLY_SAMPLE_TEXT = "{n} pull requests";
-/** Digit-free templates for curated hub empirical summaries (HC-006; filled from hubs.json). */
-export const HUB_FINDINGS_LABEL = "Empirical summary and common questions";
+/** Digit-free templates for curated hub reply-time summaries (filled from hubs.json). */
+export const HUB_FINDINGS_LABEL = "Measured reply times";
 export const HUB_FINDINGS_ECOSYSTEM_SPEED =
-  "Across {measured_reply} measured {ecosystem} repositories, the median first human reply takes {median_reply} and {fast_share}% respond within a day.";
+  "Measured {ecosystem} projects ({measured_reply}): {median_reply} median first reply, {fast_share}% within a day.";
 export const HUB_FINDINGS_LIST_SPEED =
-  "Across {measured_reply} measured repositories on this list, the median first human reply takes {median_reply} and {fast_share}% respond within a day.";
-export const HUB_FINDINGS_SILENCE = "Typical {deadline_days}-day unanswered share across measured repositories: {median_no_reply}%.";
-export const HUB_FINDINGS_LEADERS = "Top ranked: {top_repo} ({top_reply}); fastest measured reply: {fastest_repo} ({fastest_reply}).";
-export const HUB_QA_HEADING = "Common questions";
+  "Measured projects here ({measured_reply}): {median_reply} median first reply, {fast_share}% within a day.";
+export const HUB_FINDINGS_SILENCE = "Typical {deadline_days}-day no-reply share: {median_no_reply}%.";
+export const HUB_FINDINGS_LEADERS = "Top ranked: {top_repo} ({top_reply}). Fastest measured reply: {fastest_repo} ({fastest_reply}).";
+export const HUB_FINDINGS_SINGLE_LEADER = "Top ranked and fastest measured reply: {top_repo} ({top_reply}).";
 
 // --- The not-ranked projects by reason, one list each at its own address (routes.js "notranked-*"; views/notranked.js)
 // No digit and no typed count in any of these: every number fills a slot. Keyed by the bare reason code a row carries.
@@ -1366,7 +1366,7 @@ export function maintainerBadgeMarkdown(row, baseUrl = "") {
   return `[![${spec.alt}](${base}${spec.file})](${target} "${spec.alt}")`;
 }
 
-export const SHIELDS_BADGE_HEADING = "Live Shields.io endpoint (updates every snapshot)";
+export const SHIELDS_BADGE_HEADING = "Live badge (Shields.io)";
 export const SHIELDS_BADGE_COPY_LABEL = "Copy live Markdown";
 
 /** Shields.io dynamic endpoint badge Markdown pointing at the repository's static ``/badge/<owner>/<name>.json``. */

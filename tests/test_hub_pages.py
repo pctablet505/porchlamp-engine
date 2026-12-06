@@ -58,7 +58,7 @@ def test_build_hubs_uses_first_reply_order_for_fastest_routes_and_handles_equal_
     assert built_hub["top_repo"] == "fast/second-balanced"
     assert built_hub["fastest_repo"] == "fast/second-balanced"
     assert built_hub["median_no_reply_text"] == "7"
-    assert "leads this view" in built_hub["faq"][-1]["a"]
+    assert "faq" not in built_hub
 
 
 def test_render_contrib_list_handles_missing_report_trailing_slash_and_empty_rows():
@@ -69,6 +69,9 @@ def test_render_contrib_list_handles_missing_report_trailing_slash_and_empty_row
         site_url="https://porchlamp.org/",
     )
     assert "(snapshot `2026-11-10`)." in md
+    assert "# Open source projects to contribute to" in md
+    assert "Unlike star lists" not in md
+    assert "—" not in md
     assert "No qualifying repositories in this snapshot." in md
     assert "https://porchlamp.org//" not in md
 
@@ -85,16 +88,19 @@ def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampe
     assert hubs_doc["snapshot_id"] == SNAPSHOT
     python_hub = hubs_doc["hubs"]["/python/"]
     assert python_hub["measured_reply"] > 0 and python_hub["median_reply_text"]
-    assert python_hub["faq"]
+    assert "faq" not in python_hub
 
-    # Curated hubs visibly render empirical summary, FAQPage JSON-LD, and pass verify_lists cleanly.
+    # Curated hubs visibly render compact empirical summary without FAQPage SEO boilerplate and pass verify_lists cleanly.
     py_html = (site / "python" / "index.html").read_text(encoding="utf-8")
     assert 'data-hub-findings="true"' in py_html
     assert 'data-v="hub.median_reply"' in py_html
+    assert "hub-faq" not in py_html
     lds = [json.loads(m) for m in re.findall(r'<script type="application/ld\+json">\s*(.*?)\s*</script>', py_html, re.S)]
-    faq_ld = [d for d in lds if d.get("@type") == "FAQPage"]
-    assert len(faq_ld) == 1
-    assert faq_ld[0] == hub_pages.faq_jsonld(python_hub["faq"], "https://porchlamp.org/python/")
+    assert not any(d.get("@type") == "FAQPage" for d in lds)
+
+    report_doc = json.loads((site / "data" / SNAPSHOT / "report.json").read_text(encoding="utf-8"))
+    clean_errors = verify_static_export.verify_lists(db, site, report=report_doc, log=lambda _line: None)["errors"]
+    assert clean_errors == [], clean_errors[:5]
 
     # Ranked and unranked repositories both get valid Shields.io JSON badges under /badge/<owner>/<name>.json.
     bal = json.loads((data_dir / "leaderboard-balanced.json").read_text(encoding="utf-8"))["rows"]
@@ -121,13 +127,14 @@ def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampe
     md = render_from_site(site, top_overall=5, top_per_ecosystem=3)
     assert f"snapshot `{SNAPSHOT}`" in md
     assert f"[{first['owner']}/{first['name']}](" in md
+    assert "Unlike star lists" not in md
+    assert "—" not in md
 
-    # Planted mutation check: tampering hubs.json or report/FAQ JSON-LD must fail verify_lists.
+    # Planted mutation check: tampering hubs.json must fail verify_lists.
     mutated = tmp_path / "mutated-site"
     shutil.copytree(site, mutated)
     bad_hubs = json.loads((mutated / "data" / SNAPSHOT / "hubs.json").read_text(encoding="utf-8"))
     bad_hubs["hubs"]["/python/"]["median_reply_text"] = "999 years"
     (mutated / "data" / SNAPSHOT / "hubs.json").write_text(json.dumps(bad_hubs), encoding="utf-8")
-    report_doc = json.loads((site / "data" / SNAPSHOT / "report.json").read_text(encoding="utf-8"))
     errors = verify_static_export.verify_lists(db, mutated, report=report_doc, log=lambda _line: None)["errors"]
     assert any("/python/ median_reply_text" in err for err in errors), errors[:5]
