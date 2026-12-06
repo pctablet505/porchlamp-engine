@@ -931,6 +931,28 @@ def export(
                             for it in item["issues"]
                         ],
                     }
+            prev_snapshot = (
+                hub_pages.load_previous_snapshot_index(previous_site, current_snapshot_id=snapshot_id, min_n=min_n)
+                if previous_site is not None
+                else None
+            )
+            for records in buckets.values():
+                for rec in records.values():
+                    if not rec.get("answer"):
+                        continue
+                    playbook = hub_pages.build_maintainer_playbook(rec["detail"], rec["evidence"])
+                    if playbook is not None:
+                        rec["playbook"] = playbook
+                    if prev_snapshot is not None:
+                        prev_sid, prev_by_slug = prev_snapshot
+                        slug = f"{rec['detail']['owner']}/{rec['detail']['name']}".lower()
+                        prior_entry = prev_by_slug.get(slug)
+                        if prior_entry is not None:
+                            delta = hub_pages.build_snapshot_delta(
+                                rec["detail"], rec["evidence"], prev_sid, prior_entry, min_n=min_n
+                            )
+                            if delta is not None:
+                                rec["snapshot_delta"] = delta
         first_prs_record = None
         if first_pull_requests is not None:
             from porchlamp.serve import first_pull_requests_page as fpr_page, report_pages

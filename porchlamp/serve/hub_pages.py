@@ -10,12 +10,15 @@ import json
 import math
 import re
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from statistics import median
 from typing import Any
 
 from porchlamp.collect import labels as gfi_labels
+from porchlamp.core import aggregate, constants
+from porchlamp.core.models import ParamScore
+from porchlamp.core.params import PARAMS
 from porchlamp.core.pipeline import DISPLAY_UNRATED_GATE_REASONS
 from porchlamp.serve import report_pages
 from porchlamp.serve.project_pages import percent_text, project_path, reply_time_text
@@ -384,21 +387,21 @@ def _parse_iso_dt(value: Any) -> datetime | None:
 def _sanitize_issue_title(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    cleaned = " ".join(value.split())[:160]
-    if not cleaned or _UNSAFE_EXPORT_TEXT_RE.search(cleaned):
+    normalized = " ".join(value.split())
+    if not normalized or _UNSAFE_EXPORT_TEXT_RE.search(normalized):
         return None
-    return cleaned
+    return normalized[:160].rstrip() or None
 
 
 def _sanitize_newcomer_label(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    cleaned = " ".join(value.split())[:64]
-    if not cleaned or not gfi_labels.NEWCOMER_ALIAS_RE.search(cleaned):
+    normalized = " ".join(value.split())
+    if not normalized or not gfi_labels.NEWCOMER_ALIAS_RE.search(normalized):
         return None
-    if _UNSAFE_EXPORT_TEXT_RE.search(cleaned) or _UNSAFE_LABEL_WORD_RE.search(cleaned):
+    if _UNSAFE_EXPORT_TEXT_RE.search(normalized) or _UNSAFE_LABEL_WORD_RE.search(normalized):
         return None
-    return cleaned
+    return normalized[:64].rstrip() or None
 
 
 def _safe_slug_part(value: Any) -> str | None:
@@ -542,6 +545,341 @@ def build_starter_issues(
         "issue_count": sum(r["open_count"] for r in repos),
         "repos": repos,
     }
+
+
+#: Maintainer-controllable v2 parameters and their concrete improvement targets (exact v2 curve scores).
+#: Criticality inputs (downloads, dependents, OpenSSF criticality) are excluded because maintainers
+#: cannot change adoption directly.
+_PLAYBOOK_STATIC_TARGETS: tuple[tuple[str, float, str], ...] = (
+    ("ttfhr_hours", 100.0, "ttfhr_hours"),
+    ("gr14_ghost_rate", 90.0, "gr14_ghost_rate"),
+    ("dr90_decision_rate", 100.0, "dr90_decision_rate"),
+    ("mr_first_rate", 100.0, "mr_first_rate"),
+    ("newcomer_issue_supply", 100.0, "newcomer_issue_supply"),
+    ("elephant_factor", 100.0, "elephant_factor"),
+    ("pipeline_defenses", 80.0, "pipeline_defenses"),
+    ("substantive_review_rate", 100.0, "substantive_review_rate"),
+    ("dx", 80.0, "dx"),
+)
+_ISO_SID_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _is_valid_iso_date(value: Any) -> bool:
+    if not isinstance(value, str) or not _ISO_SID_RE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _playbook_target_for(param_id: str, value: Any) -> tuple[float, str] | None:
+    """Return ``(target_score, action_key)`` for a measured maintainer-controllable parameter, or None."""
+    if param_id == "promotion_ladder":
+        if value in ("CLOSED", "AD_HOC"):
+            return (75.0, "promotion_ladder_documented")
+        if value == "DOCUMENTED":
+            return (100.0, "promotion_ladder_verified")
+        return None
+    if param_id == "ai_posture":
+        # Never urge projects that explicitly proscribed AI to reverse an intentional policy.
+        return (95.0, "ai_posture") if value == "AD_HOC" else None
+    if param_id == "legal_ip":
+        return (100.0, "legal_ip") if value in ("CORP_CLA", "FOUNDATION_CLA") else None
+    for pid, target_score, key in _PLAYBOOK_STATIC_TARGETS:
+        if pid == param_id:
+            return (target_score, key)
+    return None
+
+
+def build_maintainer_playbook(
+    detail: Mapping[str, Any],
+    evidence: Sequence[Mapping[str, Any]],
+    *,
+    max_actions: int = 3,
+    min_gain: float = 0.5,
+) -> dict[str, Any] | None:
+    """Compute exact v2 counterfactual improvement actions for one ranked repository.
+
+    Reconstructs the 18-parameter :class:`ParamScore` vector from ``evidence`` and re-runs
+    :mod:`porchlamp.core.aggregate` for each single-parameter counterfactual target on
+    maintainer-controllable parameters. Deterministic (zero I/O, zero wall-clock reads).
+    Returns ``None`` for unranked repositories or when no single action adds at least ``min_gain``.
+    """
+    if not isinstance(detail, Mapping) or not detail.get("eligible") or not detail.get("rated"):
+        return None
+    if not isinstance(evidence, Sequence) or max_actions <= 0:
+        return None
+    ev_by_id: dict[str, Mapping[str, Any]] = {}
+    for row in evidence:
+        if isinstance(row, Mapping) and isinstance(row.get("param_id"), str):
+            ev_by_id[row["param_id"]] = row
+
+    base_params: dict[str, ParamScore] = {}
+    for input_id in constants.PARAM_INPUT_IDS:
+        row = ev_by_id.get(input_id)
+        raw_score = row.get("score") if row is not None else None
+        measured = bool(
+            row is not None
+            and row.get("measured") is True
+            and _is_num(raw_score)
+            and 0.0 <= float(raw_score) <= 100.0
+        )
+        reason = (
+            None
+            if measured
+            else (
+                str(row["unmeasured_reason"])
+                if row is not None and isinstance(row.get("unmeasured_reason"), str) and row["unmeasured_reason"]
+                else "missing"
+            )
+        )
+        n_val = int(row["n"]) if row is not None and _is_int(row.get("n")) and row["n"] >= 0 else 0
+        base_params[input_id] = ParamScore(
+            value=row.get("value") if row is not None else None,
+            score=float(raw_score) if measured else None,
+            measured=measured,
+            reason=reason,
+            n=n_val,
+            window_start=None,
+            window_end=None,
+            method=None,
+            source=None,
+            fetched_at=None,
+        )
+
+    base_pillars = aggregate.aggregate_pillars(base_params)
+    base_raw = aggregate.composite_score_raw(base_pillars)
+    base_cov = aggregate.composite_coverage(base_pillars)
+    base_rated, base_ceiling = aggregate.coverage_status(base_cov, base_pillars)
+    if base_raw is None or not base_rated:
+        return None
+    base_tier = aggregate.apply_ceiling(aggregate.tier_from_score(base_raw), base_ceiling)
+
+    candidates: list[dict[str, Any]] = []
+    for input_id in constants.PARAM_INPUT_IDS:
+        current = base_params[input_id]
+        if not current.measured or current.score is None:
+            continue
+        spec = _playbook_target_for(input_id, current.value)
+        if spec is None:
+            continue
+        target_score, action_key = spec
+        if target_score <= current.score:
+            continue
+        alt_params = dict(base_params)
+        alt_params[input_id] = ParamScore(
+            value=current.value,
+            score=target_score,
+            measured=True,
+            reason=None,
+            n=current.n,
+            window_start=None,
+            window_end=None,
+            method=None,
+            source=None,
+            fetched_at=None,
+        )
+        alt_pillars = aggregate.aggregate_pillars(alt_params)
+        alt_raw = aggregate.composite_score_raw(alt_pillars)
+        if alt_raw is None:
+            continue
+        gain = round(alt_raw - base_raw, 2)
+        if gain < min_gain:
+            continue
+        uncapped_tier = aggregate.tier_from_score(alt_raw)
+        new_tier = aggregate.apply_ceiling(uncapped_tier, base_ceiling)
+        entry: dict[str, Any] = {
+            "param_id": input_id,
+            "pillar": PARAMS[input_id].pillar,
+            "action_key": action_key,
+            "gain_points": gain,
+            "projected_score": round(alt_raw, 2),
+        }
+        if new_tier != base_tier:
+            entry["projected_tier"] = new_tier
+        if base_ceiling is not None and uncapped_tier != new_tier:
+            entry["capped"] = True
+        candidates.append(entry)
+
+    candidates.sort(key=lambda item: (-item["gain_points"], item["param_id"]))
+    top = candidates[:max_actions]
+    if not top:
+        return None
+    tier_capped = any(item.pop("capped", False) for item in top)
+    result: dict[str, Any] = {
+        "current_score": round(base_raw, 2),
+        "current_tier": base_tier,
+        "actions": top,
+    }
+    if base_ceiling is not None and tier_capped:
+        result["tier_ceiling"] = base_ceiling
+    return result
+
+
+def load_previous_snapshot_index(
+    previous_site: Path | None,
+    *,
+    current_snapshot_id: str,
+    min_n: int = 10,
+) -> tuple[str, dict[str, dict[str, Any]]] | None:
+    """Read ranked repository baselines from a previously published static site directory.
+
+    Reads ``data/<prev_sid>/repos-index.json`` when present, falling back cleanly to
+    ``data/<prev_sid>/leaderboard-balanced.json`` for older published sites. Returns ``None``
+    if no distinct prior snapshot exists or files are unreadable.
+    """
+    if previous_site is None:
+        return None
+    data_root = previous_site / "data"
+    if not data_root.is_dir():
+        return None
+
+    prev_sid: str | None = None
+    latest_path = data_root / "latest.json"
+    if latest_path.is_file():
+        try:
+            ptr = json.loads(latest_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            ptr = None
+        if isinstance(ptr, Mapping) and _is_valid_iso_date(ptr.get("snapshot_id")):
+            prev_sid = ptr["snapshot_id"]
+    if not prev_sid:
+        candidates = sorted(
+            (
+                child.name
+                for child in data_root.iterdir()
+                if child.is_dir()
+                and _is_valid_iso_date(child.name)
+                and child.name != current_snapshot_id
+                and ((child / "repos-index.json").is_file() or (child / "leaderboard-balanced.json").is_file())
+            ),
+            reverse=True,
+        )
+        prev_sid = candidates[0] if candidates else None
+    if not prev_sid or prev_sid == current_snapshot_id:
+        return None
+
+    snap_dir = data_root / prev_sid
+    prior: dict[str, dict[str, Any]] = {}
+    idx_path = snap_dir / "repos-index.json"
+    if idx_path.is_file():
+        try:
+            doc = json.loads(idx_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            doc = None
+        raw_repos = doc.get("repos") if isinstance(doc, Mapping) else None
+        if isinstance(raw_repos, Mapping):
+            for slug, item in raw_repos.items():
+                if (
+                    not isinstance(slug, str)
+                    or not isinstance(item, Mapping)
+                    or item.get("status") != "ranked"
+                    or not (_is_int(item.get("rank")) and item["rank"] > 0)
+                    or not (_is_num(item.get("score")) and 0.0 <= float(item["score"]) <= 100.0)
+                ):
+                    continue
+                rec: dict[str, Any] = {
+                    "rank": int(item["rank"]),
+                    "score": float(item["score"]),
+                    "tier": item.get("tier") if isinstance(item.get("tier"), str) else None,
+                }
+                if (
+                    _is_num(item.get("reply_h"))
+                    and float(item["reply_h"]) >= 0.0
+                    and _is_int(item.get("reply_n"))
+                    and item["reply_n"] >= min_n
+                ):
+                    rec["reply_h"] = float(item["reply_h"])
+                prior[slug.lower()] = rec
+    if not prior:
+        bal_path = snap_dir / "leaderboard-balanced.json"
+        if bal_path.is_file():
+            try:
+                doc = json.loads(bal_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                doc = None
+            raw_rows = doc.get("rows") if isinstance(doc, Mapping) else None
+            if isinstance(raw_rows, list):
+                for row in raw_rows:
+                    if (
+                        not isinstance(row, Mapping)
+                        or not isinstance(row.get("owner"), str)
+                        or not isinstance(row.get("name"), str)
+                        or not (_is_int(row.get("rank")) and row["rank"] > 0)
+                        or not (_is_num(row.get("porchlamp")) and 0.0 <= float(row["porchlamp"]) <= 100.0)
+                    ):
+                        continue
+                    slug = f"{row['owner']}/{row['name']}".lower()
+                    if slug in prior:
+                        continue
+                    rec = {
+                        "rank": int(row["rank"]),
+                        "score": float(row["porchlamp"]),
+                        "tier": row.get("tier") if isinstance(row.get("tier"), str) else None,
+                    }
+                    if (
+                        _is_num(row.get("first_reply_hours"))
+                        and float(row["first_reply_hours"]) >= 0.0
+                        and _is_int(row.get("first_reply_n"))
+                        and row["first_reply_n"] >= min_n
+                    ):
+                        rec["reply_h"] = float(row["first_reply_hours"])
+                    prior[slug] = rec
+    return (prev_sid, prior) if prior else None
+
+
+def build_snapshot_delta(
+    detail: Mapping[str, Any],
+    evidence: Sequence[Mapping[str, Any]],
+    prev_sid: str,
+    prior_entry: Mapping[str, Any],
+    *,
+    min_n: int = 10,
+) -> dict[str, Any] | None:
+    """Compute deterministic rank, score, and reply-latency deltas from a prior snapshot entry."""
+    if not isinstance(detail, Mapping) or not isinstance(prior_entry, Mapping):
+        return None
+    if not _is_valid_iso_date(prev_sid):
+        return None
+    cur_rank, prev_rank = detail.get("rank"), prior_entry.get("rank")
+    cur_score, prev_score = detail.get("porchlamp"), prior_entry.get("score")
+    if not (_is_int(cur_rank) and cur_rank > 0 and _is_int(prev_rank) and prev_rank > 0):
+        return None
+    if not (_is_num(cur_score) and _is_num(prev_score)):
+        return None
+    score_delta = round(float(cur_score) - float(prev_score), 2)
+    if score_delta == 0:
+        score_delta = 0.0
+    delta: dict[str, Any] = {
+        "previous_snapshot_id": prev_sid,
+        "previous_rank": int(prev_rank),
+        "rank_delta": int(prev_rank) - int(cur_rank),
+        "previous_score": round(float(prev_score), 2),
+        "score_delta": score_delta,
+    }
+    if isinstance(prior_entry.get("tier"), str) and prior_entry["tier"]:
+        delta["previous_tier"] = prior_entry["tier"]
+    prev_reply = prior_entry.get("reply_h")
+    if _is_num(prev_reply) and float(prev_reply) >= 0.0 and isinstance(evidence, Sequence):
+        ttfhr = next(
+            (r for r in evidence if isinstance(r, Mapping) and r.get("param_id") == "ttfhr_hours"),
+            None,
+        )
+        if (
+            ttfhr is not None
+            and ttfhr.get("measured") is True
+            and _is_num(ttfhr.get("value"))
+            and float(ttfhr["value"]) >= 0.0
+            and _is_int(ttfhr.get("n"))
+            and ttfhr["n"] >= min_n
+        ):
+            r_delta = round(float(ttfhr["value"]) - float(prev_reply), 2)
+            if r_delta == 0:
+                r_delta = 0.0
+            delta["reply_hours_delta"] = r_delta
+    return delta
 
 
 def issues_page() -> str:

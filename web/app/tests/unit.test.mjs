@@ -5564,6 +5564,12 @@ const ESCAPING_MODULES = {
       labels_matched: [MARKUP],
       issues: [{ number: 1, updated_at: "2026-10-12T00:00:00Z", labels: [MARKUP] }],
     };
+    rec.playbook = {
+      current_score: 70,
+      current_tier: "B",
+      tier_ceiling: MARKUP,
+      actions: [{ param_id: "ttfhr_hours", action_key: "ttfhr_hours", gain_points: 4.5, projected_score: 74.5, projected_tier: MARKUP }],
+    };
     return projectHtml(rec, "page");
   },
   "views/report.js": () => {
@@ -6021,5 +6027,76 @@ test("Good First Issues finder & project starter-issues card render, filter, and
   };
   const badDateHtml = projectHtml(badDateRec, "page");
   assert.ok(!badDateHtml.includes("undefined") && !badDateHtml.includes("NaN") && !badDateHtml.includes("label%3A%22null%22"));
+});
+
+test("Maintainer playbook & snapshot deltas render hooks, guard hostile inputs, and stay hidden on unranked records", () => {
+  const rec = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+  rec.playbook = {
+    current_score: 68.0,
+    current_tier: "B",
+    tier_ceiling: "A",
+    actions: [
+      { param_id: "ttfhr_hours", pillar: "responsiveness", action_key: "ttfhr_hours", gain_points: 4.5, projected_score: 72.5, projected_tier: "A" },
+      { param_id: "ai_posture", pillar: "rigor", action_key: "ai_posture", gain_points: 2.25, projected_score: 70.25 },
+    ],
+  };
+  rec.snapshot_delta = {
+    previous_snapshot_id: "2026-09-14",
+    previous_rank: 20,
+    rank_delta: 5,
+    previous_score: 65.5,
+    score_delta: 2.5,
+    reply_hours_delta: -3.5,
+  };
+  const pageHtml = projectHtml(rec, "page");
+  assert.ok(pageHtml.includes('id="playbook"') && pageHtml.includes('id="changes"'));
+  assert.ok(pageHtml.includes('data-v="playbook.actions.0.gain_points">4.50</span>'));
+  assert.ok(pageHtml.includes('data-v="playbook.actions.0.projected_score">72.50</span>'));
+  assert.ok(pageHtml.includes('data-v="playbook.actions.0.projected_tier">A</span>'));
+  assert.ok(pageHtml.includes('data-v="playbook.tier_ceiling">A</span>'));
+  assert.ok(pageHtml.includes('data-v="delta.previous_snapshot_date">14 September 2026</span>'));
+  assert.ok(pageHtml.includes('data-v="delta.rank_delta">5</span>'));
+  assert.ok(pageHtml.includes('data-v="delta.score_delta">+2.50</span>'));
+  assert.ok(pageHtml.includes('data-v="delta.reply_hours_delta">3.5 hours</span>'));
+  assert.ok(pageHtml.includes("faster"));
+
+  // Downward rank, unchanged reply, and panel mode headings (h3).
+  const downRec = structuredClone(rec);
+  downRec.snapshot_delta = {
+    previous_snapshot_id: "2026-09-14", previous_rank: 10, rank_delta: -2,
+    previous_score: 70.0, score_delta: -1.25, reply_hours_delta: 0,
+  };
+  const panelHtml = projectHtml(downRec, "panel");
+  assert.ok(panelHtml.includes('<h3 class="project-h2" id="changes-h">'));
+  assert.ok(panelHtml.includes('data-v="delta.score_delta">-1.25</span>'));
+  assert.ok(panelHtml.includes("Down") && panelHtml.includes("Unchanged"));
+
+  // Unranked (black hole) record suppresses playbook and changes even if attached.
+  const bh = structuredClone(PROJECT_RECORDS["3b1b__manim"]);
+  bh.playbook = rec.playbook;
+  bh.snapshot_delta = rec.snapshot_delta;
+  const bhHtml = projectHtml(bh, "page");
+  assert.ok(!bhHtml.includes('id="playbook"') && !bhHtml.includes('id="changes"'));
+
+  // Hostile inputs never crash or render NaN/Infinity/undefined/0 November.
+  const hostile = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+  hostile.playbook = {
+    actions: [
+      { action_key: "unknown_key", gain_points: 5, projected_score: 75 },
+      { action_key: "ttfhr_hours", gain_points: Number.NaN, projected_score: 75 },
+      { action_key: "ttfhr_hours", gain_points: 1e21, projected_score: 75 },
+    ],
+  };
+  hostile.snapshot_delta = {
+    previous_snapshot_id: "2026-11-00",
+    previous_rank: 5,
+    rank_delta: 0,
+    previous_score: Number.NaN,
+    score_delta: Number.POSITIVE_INFINITY,
+    reply_hours_delta: 1e21,
+  };
+  const hostileHtml = projectHtml(hostile, "page");
+  assert.ok(!hostileHtml.includes('id="playbook"') && !hostileHtml.includes('id="changes"'));
+  assert.ok(!hostileHtml.includes("NaN") && !hostileHtml.includes("Infinity") && !hostileHtml.includes("undefined"));
 });
 

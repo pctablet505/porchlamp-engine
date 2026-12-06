@@ -185,6 +185,8 @@ export function renderDrawer(state, opts = {}) {
     standings: extras ? extras.standings : null,
     similar: extras ? extras.similar : null,
     starter_issues: extras ? extras.starter_issues : null,
+    playbook: extras ? extras.playbook : null,
+    snapshot_delta: extras ? extras.snapshot_delta : null,
   };
   const body = renderProject(record, {
     mode: "panel",

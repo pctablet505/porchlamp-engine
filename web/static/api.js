@@ -308,8 +308,15 @@ export function fetchRepoDetail(owner, name) {
 export function fetchProjectExtras(owner, name) {
   const file = `repos/${bucketOf(owner, name)}.json`;
   return answer(file, async () => {
-    const { answer: sentences = null, standings = null, similar = null, starter_issues = null } = await repoRecord(file, owner, name);
-    return { answer: sentences, standings, similar, starter_issues, recordFile: `data/${DATA_VERSION}/${file}` };
+    const {
+      answer: sentences = null,
+      standings = null,
+      similar = null,
+      starter_issues = null,
+      playbook = null,
+      snapshot_delta = null,
+    } = await repoRecord(file, owner, name);
+    return { answer: sentences, standings, similar, starter_issues, playbook, snapshot_delta, recordFile: `data/${DATA_VERSION}/${file}` };
   });
 }
 

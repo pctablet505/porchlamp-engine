@@ -1799,3 +1799,37 @@ export const ISSUES_RANK_BADGE = "Rank #{rank}";
 export const PROJECT_STARTER_ISSUES_HEADING = "Open starter issues";
 export const PROJECT_STARTER_ISSUES_INTRO = "{count} open, unassigned issues marked for newcomers when this snapshot was measured.";
 export const PROJECT_STARTER_ISSUES_FINDER_LINK = "Browse starter issues across all ranked projects →";
+
+// --- Maintainer playbook & snapshot deltas (views/project.js) ---
+export const PLAYBOOK_HEADING = "How maintainers could raise this score";
+export const PLAYBOOK_INTRO = "Single-metric projections under Porchlamp's balanced weights, holding every other measured metric constant.";
+export const PLAYBOOK_ACTION_LABELS = Object.freeze({
+  ttfhr_hours: "Reply to outside pull requests within 12 hours",
+  gr14_ghost_rate: "Leave 5% or fewer outside pull requests without a human reply for 14 days",
+  dr90_decision_rate: "Merge or close at least 80% of outside pull requests within 90 days",
+  mr_first_rate: "Merge at least 80% of first-time outside pull requests",
+  newcomer_issue_supply: "Keep at least 10 open, unassigned newcomer issues active",
+  promotion_ladder_documented: "Document how contributors earn maintainer access in GOVERNANCE.md or CONTRIBUTING.md",
+  promotion_ladder_verified: "Publish a maintainer roster linked to documented promotion criteria",
+  ai_posture: "Document an AI contribution policy in CONTRIBUTING.md",
+  legal_ip: "Replace the CLA with a DCO or lightweight contribution agreement",
+  elephant_factor: "Spread review and commit ownership across at least 4 active maintainers",
+  pipeline_defenses: "Harden CI checks, branch protection, and release security practices",
+  substantive_review_rate: "Leave substantive human review comments on at least 80% of outside pull requests",
+  dx: "Speed up CI feedback and document local development setup clearly",
+});
+export const PLAYBOOK_GAIN_LINE = "+{gain} points (to {score})";
+export const PLAYBOOK_TIER_UPGRADE = ", reaching Tier {tier}";
+export const PLAYBOOK_CEILING_NOTE = "Evidence coverage caps this project at Tier {ceiling} until more parameters reach their minimum sample size.";
+
+export const DELTA_HEADING = "Change since {date}";
+export const DELTA_RANK_LABEL = "Rank";
+export const DELTA_SCORE_LABEL = "Score";
+export const DELTA_REPLY_LABEL = "Median first reply";
+export const DELTA_RANK_UP = "Up {delta} (was #{prev})";
+export const DELTA_RANK_DOWN = "Down {delta} (was #{prev})";
+export const DELTA_RANK_SAME = "Unchanged (#{prev})";
+export const DELTA_SCORE_VALUE = "{delta} points (was {prev})";
+export const DELTA_REPLY_FASTER = "{time} faster";
+export const DELTA_REPLY_SLOWER = "{time} slower";
+export const DELTA_REPLY_SAME = "Unchanged";
