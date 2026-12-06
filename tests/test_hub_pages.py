@@ -349,6 +349,120 @@ def test_export_writes_hubs_badges_and_latest_pointer_and_verifier_catches_tampe
     assert any("issues.json exists" in err for err in del_errors), del_errors[:5]
 
 
+def test_build_starter_issues_sanitization_and_adversarial_inputs(tmp_path):
+    gfi_dir = tmp_path / "raw" / "gfi"
+    gfi_dir.mkdir(parents=True, exist_ok=True)
+    # 1) Repo with forbidden titles, forbidden/registry labels, dict-form labels, duplicate & invalid issue numbers.
+    (gfi_dir / "org__alpha.json").write_text(
+        json.dumps({
+            "fetched_at": "2026-11-05T00:00:00+00:00",
+            "data": [
+                {
+                    "gfi_newcomer_v2": True,
+                    "labels_matched": [
+                        "good first issue",
+                        "good first issue: npm",
+                        "easy / None",
+                        "beginner (PyPI)",
+                        "starter https://evil.test",
+                    ],
+                    "queries": [],
+                    "truncated": False,
+                },
+                {
+                    "number": 10,
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-11-03T00:00:00Z",
+                    "labels": [{"name": "good first issue"}, {"name": "good first issue: npm"}],
+                    "title": "Crash in /home/runner/work/repo for user@example.com",
+                },
+                {
+                    "number": 10,  # duplicate number must be deduplicated
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-11-04T00:00:00Z",
+                    "labels": ["good first issue"],
+                    "title": "Duplicate",
+                },
+                {
+                    "number": 11,
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-11-02T00:00:00Z",
+                    "labels": [{"name": "good first issue"}],
+                    "title": "  Add\n\tunit tests  ",
+                },
+                {
+                    "number": True,  # bool must be rejected
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-11-04T00:00:00Z",
+                    "labels": ["good first issue"],
+                },
+                {
+                    "number": -5,  # negative must be rejected
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-11-04T00:00:00Z",
+                    "labels": ["good first issue"],
+                },
+                {
+                    "number": 12,
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-11-01T00:00:00Z",
+                    "labels": ["good first issue"],
+                    "title": "Upgrade react@18.3.0-canary and see https://example.org/x",
+                },
+            ],
+        }),
+        encoding="utf-8",
+    )
+    # 2) Higher-ranked repo listed second in input to test deterministic sorting, plus non-finite reply_h.
+    (gfi_dir / "org__beta.json").write_text(
+        json.dumps({
+            "fetched_at": "2026-11-05T00:00:00+00:00",
+            "data": [
+                {"gfi_newcomer_v2": True, "labels_matched": ["E-easy"], "queries": [], "truncated": False},
+                {"number": 20, "state": "open", "assignee": None, "updated_at": "2026-11-04T00:00:00Z", "labels": ["E-easy"]},
+            ],
+        }),
+        encoding="utf-8",
+    )
+    # 3) Corrupt UTF-8 file must be skipped cleanly.
+    (gfi_dir / "org__corrupt.json").write_bytes(b"\xff\xfe\x00bad")
+
+    boards = {
+        "balanced": {
+            "rows": [
+                {"owner": "org", "name": "alpha", "ecosystem": "pypi", "rank": 2, "tier": "A", "first_reply_hours": 4.0, "first_reply_n": 15},
+                {"owner": "ORG", "name": "ALPHA", "ecosystem": "pypi", "rank": 3, "tier": "A"},  # case collision
+                {"owner": "org", "name": "beta", "ecosystem": "crates", "rank": 1, "tier": "S", "first_reply_hours": float("nan"), "first_reply_n": 20},
+                {"owner": "org", "name": "corrupt", "ecosystem": "go", "rank": 4, "tier": "B"},
+                {"owner": "..", "name": "escape", "ecosystem": "go", "rank": 5, "tier": "B"},
+            ]
+        }
+    }
+    doc = hub_pages.build_starter_issues(tmp_path, boards, snapshot_id="2026-11-10", as_of="2026-11-10T00:00:00Z")
+    assert [r["name"] for r in doc["repos"]] == ["beta", "alpha"]
+    assert doc["repo_count"] == 2
+    beta, alpha = doc["repos"]
+    assert "reply_h" not in beta  # NaN omitted
+    assert alpha["open_count"] == 3  # #10 (deduped), #11, #12
+    assert alpha["labels_matched"] == ["good first issue"]
+    by_num = {it["number"]: it for it in alpha["issues"]}
+    assert set(by_num) == {10, 11, 12}
+    assert "title" not in by_num[10]
+    assert "title" not in by_num[12]
+    assert by_num[11]["title"] == "Add unit tests"
+    assert by_num[10]["labels"] == ["good first issue"]
+    assert json.dumps(doc, allow_nan=False)
+
+    empty = hub_pages.build_starter_issues(tmp_path, boards, snapshot_id="2026-11-10", as_of="2026-11-10T00:00:00Z", max_per_repo=0)
+    assert empty == {"snapshot_id": "2026-11-10", "repo_count": 0, "issue_count": 0, "repos": []}
+
+
 def test_export_with_gfi_data_renders_issues_finder_and_project_starter_issues(built, tmp_path):
     site, db, stats_path, _stats, _holes = built
     bal = json.loads((site / "data" / SNAPSHOT / "leaderboard-balanced.json").read_text(encoding="utf-8"))["rows"]
@@ -363,7 +477,22 @@ def test_export_with_gfi_data_renders_issues_finder_and_project_starter_issues(b
             "fetched_at": "2026-10-14T12:00:00+00:00",
             "data": [
                 {"gfi_newcomer_v2": True, "labels_matched": ["good first issue"], "queries": [], "truncated": False},
-                {"number": 701, "state": "open", "assignee": None, "updated_at": "2026-10-12T00:00:00Z", "labels": ["good first issue"]},
+                {
+                    "number": 701,
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-10-12T00:00:00Z",
+                    "labels": ["good first issue"],
+                    "title": "Document CLI flags",
+                },
+                {
+                    "number": 702,
+                    "state": "open",
+                    "assignee": None,
+                    "updated_at": "2026-10-11T00:00:00Z",
+                    "labels": ["good first issue"],
+                    "title": "Crash in /home/runner/work for user@example.com",
+                },
             ],
         }),
         encoding="utf-8",
@@ -371,10 +500,19 @@ def test_export_with_gfi_data_renders_issues_finder_and_project_starter_issues(b
     out = tmp_path / "site-gfi"
     export_static.export(db, out, stats_path, snapshot_dir=snap_dir, data_dir=data_dir)
     issues_doc = json.loads((out / "data" / SNAPSHOT / "issues.json").read_text(encoding="utf-8"))
-    assert issues_doc["repo_count"] == 1 and issues_doc["issue_count"] == 1
+    assert issues_doc["repo_count"] == 1 and issues_doc["issue_count"] == 2
+    by_num = {it["number"]: it for it in issues_doc["repos"][0]["issues"]}
+    assert by_num[701]["title"] == "Document CLI flags"
+    assert "title" not in by_num[702]
+    # Project shard strips title from starter_issues.
+    shard = json.loads((out / "data" / SNAPSHOT / "repos" / f"{export_static.bucket_of(first['owner'], first['name'])}.json").read_text(encoding="utf-8"))
+    shard_issues = shard[f"{first['owner']}/{first['name']}"]["starter_issues"]["issues"]
+    assert all("title" not in it for it in shard_issues)
+
     issues_html = (out / "issues" / "index.html").read_text(encoding="utf-8")
     assert 'data-issues-page="true"' in issues_html
     assert f"https://github.com/{first['owner']}/{first['name']}/issues/701" in issues_html
+    assert "Document CLI flags" in issues_html
     proj_html = (out / "projects" / first["owner"].lower() / first["name"].lower() / "index.html").read_text(encoding="utf-8")
     assert 'id="starter-issues"' in proj_html
     assert 'data-v="starter_issues.issues.0.number">701</span>' in proj_html
@@ -382,6 +520,36 @@ def test_export_with_gfi_data_renders_issues_finder_and_project_starter_issues(b
     assert verify_static_export.verify_lists(db, out, report=report_doc, log=lambda _line: None)["errors"] == []
     from porchlamp.serve.app import PinnedEvidenceFiles
 
-    assert verify_static_export.verify_projects(
-        db, out, evidence_files=PinnedEvidenceFiles(snap_dir, data_dir), log=lambda _line: None
-    )["errors"] == []
+    ev_files = PinnedEvidenceFiles(snap_dir, data_dir)
+    assert verify_static_export.verify_projects(db, out, evidence_files=ev_files, log=lambda _line: None)["errors"] == []
+
+    # Planted verifier mutations: tampered/malformed issues.json and broken /issues/ head must fail without crashing.
+    mut = tmp_path / "site-gfi-mut"
+    shutil.copytree(out, mut)
+    tampered = json.loads((mut / "data" / SNAPSHOT / "issues.json").read_text(encoding="utf-8"))
+    tampered["repos"].append({
+        "owner": "ghost-org", "name": "not-ranked", "eco": "pypi", "rank": 999, "tier": "D",
+        "open_count": 1, "labels_matched": ["good first issue"],
+        "issues": [{"number": 1, "updated_at": "2026-10-12T00:00:00Z", "labels": ["good first issue"]}],
+    })
+    tampered["repo_count"] = 2
+    tampered["issue_count"] = 3
+    (mut / "data" / SNAPSHOT / "issues.json").write_text(json.dumps(tampered), encoding="utf-8")
+    mut_html_path = mut / "issues" / "index.html"
+    mut_html_path.write_text(mut_html_path.read_text(encoding="utf-8").replace('rel="canonical"', 'rel="broken"'), encoding="utf-8")
+    list_errs = verify_static_export.verify_lists(db, mut, report=report_doc, log=lambda _line: None)["errors"]
+    assert any("is ranked" in e for e in list_errs), list_errs[:5]
+    assert any("issues/index.html canonical address" in e for e in list_errs), list_errs[:5]
+    proj_errs = verify_static_export.verify_projects(db, mut, evidence_files=ev_files, log=lambda _line: None)["errors"]
+    assert any("issues.json extra repos vs recomputed" in e for e in proj_errs), proj_errs[:5]
+
+    # Malformed non-list repos and missing issue_count must record ledger errors cleanly (never crash).
+    (mut / "data" / SNAPSHOT / "issues.json").write_text(json.dumps({"snapshot_id": SNAPSHOT, "repos": "bad"}), encoding="utf-8")
+    bad_errs = verify_static_export.verify_lists(db, mut, report=report_doc, log=lambda _line: None)["errors"]
+    assert any("issues.json repos is a list" in e for e in bad_errs), bad_errs[:5]
+    assert any("issues.json issue_count is int" in e for e in bad_errs), bad_errs[:5]
+
+    # Deleting issues.json must also fail verify_projects.
+    (mut / "data" / SNAPSHOT / "issues.json").unlink()
+    del_proj_errs = verify_static_export.verify_projects(db, mut, evidence_files=ev_files, log=lambda _line: None)["errors"]
+    assert any("issues.json exists" in e for e in del_proj_errs), del_proj_errs[:5]

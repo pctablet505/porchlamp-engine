@@ -50,10 +50,10 @@ import { pointKey, SVG_MARKER_BUDGET, toSvgX, toSvgY, renderScatterSvg } from ".
 import { synthesizeRows } from "./synthetic-rows.js";
 import { shellKey as compareShellKey, shellShape as compareShellShape, renderShell as renderCompareShell, computeVerdict, formatCompareValue } from "../views/compare.js";
 import { renderDrawer, classifyKind, classifyKindForLens, findRow } from "../views/drawer.js";
-import { renderProject, renderPillarRadar, formatParameterValue, replyTimeText } from "../views/project.js";
+import { renderProject, renderPillarRadar, formatParameterValue, replyTimeText, githubNewcomerIssuesUrl } from "../views/project.js";
 import { OPENING_DAYS, answeredX, curveX, rangeAxis, renderFirstPullRequests, roundUp } from "../views/first_pull_requests.js";
 import { renderLookupPage, renderLookupResult } from "../views/lookup.js";
-import { filterIssueRepos, renderIssuesList, renderIssuesPage } from "../views/issues.js";
+import { filterIssueRepos, issuesStatusText, renderFilteredIssues, renderIssuesList, renderIssuesPage } from "../views/issues.js";
 import { commentKind, commentLength, oddsAt, parseLogin, readPullRequest, runLookup, summarize } from "../lookup.js";
 import {
   personaVisibleCount,
@@ -5559,6 +5559,11 @@ const ESCAPING_MODULES = {
   "views/project.js": () => {
     const rec = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
     rec.detail.owner = MARKUP;
+    rec.starter_issues = {
+      open_count: 1,
+      labels_matched: [MARKUP],
+      issues: [{ number: 1, updated_at: "2026-10-12T00:00:00Z", labels: [MARKUP] }],
+    };
     return projectHtml(rec, "page");
   },
   "views/report.js": () => {
@@ -5577,12 +5582,26 @@ const ESCAPING_MODULES = {
       result: { login: "acme", read: 1, found: 1, silent: 0, typicalHours: 1, partial: false, rows: [{ repo: "a/b", number: 1, title: MARKUP, url: "https://github.com/a/b/pull/1", status: "merged", answerHours: 1, silentDays: null, asked: false }] },
     }),
   "views/issues.js": () =>
-    renderIssuesPage({
-      snapshot_id: "2026-11-10",
-      repo_count: 1,
-      issue_count: 1,
-      repos: [{ owner: "acme", name: "proj", eco: "pypi", rank: 1, tier: "A", open_count: 1, labels_matched: [MARKUP], issues: [{ number: 1, updated_at: "2026-10-12T00:00:00Z", labels: [MARKUP], title: MARKUP }] }],
-    }),
+    renderIssuesPage(
+      {
+        snapshot_id: "2026-11-10",
+        repo_count: 1,
+        issue_count: 1,
+        repos: [
+          {
+            owner: MARKUP,
+            name: MARKUP,
+            eco: "pypi",
+            rank: 1,
+            tier: "A",
+            open_count: 1,
+            labels_matched: [MARKUP],
+            issues: [{ number: 1, updated_at: "2026-10-12T00:00:00Z", labels: [MARKUP], title: MARKUP }],
+          },
+        ],
+      },
+      { q: MARKUP },
+    ),
 };
 //: Modules that import the escape but draw nothing a test can make hostile: the app's one escaped text from data is
 //: the leaderboard's error banner, drawn inside boot(); the brand's words have no character to escape.
@@ -5952,5 +5971,55 @@ test("Good First Issues finder & project starter-issues card render, filter, and
   assert.ok(projHtml.includes('id="starter-issues"'));
   assert.ok(projHtml.includes('data-v="starter_issues.open_count">3</span>'));
   assert.ok(projHtml.includes('data-v="starter_issues.issues.0.number">42</span>'));
+
+  // Adversarial numeric, label, and empty-snapshot edge cases.
+  const hostileDoc = {
+    snapshot_id: "2026-11-10",
+    repo_count: 2,
+    repos: [
+      {
+        owner: "org", name: "nan-reply", eco: null, rank: Number.NaN, tier: "A",
+        reply_h: Number.NaN, open_count: 2, labels_matched: [null],
+        issues: [{ number: "abc", labels: [null] }, { number: -5, labels: [] }, { number: 7, updated_at: "2026-13-01", labels: [null, "good first issue"] }],
+      },
+      {
+        owner: "org", name: "neg-reply", eco: "pypi", rank: 2, tier: "A",
+        reply_h: -1, open_count: 1, labels_matched: ['""'],
+        issues: [{ number: 8, updated_at: "2026-10-20T00:00:00Z", labels: [] }],
+      },
+    ],
+  };
+  const hostileHtml = renderIssuesPage(hostileDoc);
+  assert.ok(!hostileHtml.includes("NaN") && !hostileHtml.includes("undefined") && !hostileHtml.includes(">null<"), hostileHtml);
+  assert.ok(!hostileHtml.includes("-59 minutes"));
+  assert.ok(hostileHtml.includes('for="issues-eco"') && hostileHtml.includes("<noscript>"));
+  const sortedHostile = filterIssueRepos(hostileDoc.repos, { sort: "reply" });
+  assert.equal(sortedHostile.length, 2);
+
+  const emptyPageHtml = renderIssuesPage({ snapshot_id: "2026-11-10", repo_count: 0, issue_count: 0, repos: [] });
+  assert.ok(!emptyPageHtml.includes('class="issues-controls"'), "empty snapshot hides filter controls");
+  assert.ok(emptyPageHtml.includes(copy.ISSUES_NONE_IN_SNAPSHOT));
+
+  assert.equal(
+    githubNewcomerIssuesUrl("org", "repo", [null]),
+    "https://github.com/org/repo/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee",
+  );
+  assert.equal(
+    githubNewcomerIssuesUrl("org", "repo", ['""', 'good first\n"issue"']),
+    "https://github.com/org/repo/issues?q=is%3Aissue%20is%3Aopen%20no%3Aassignee%20label%3A%22good%20firstissue%22",
+  );
+
+  const filtered = renderFilteredIssues(issuesDoc, { eco: "crates" });
+  assert.equal(filtered.count, 1);
+  assert.equal(issuesStatusText(filtered.count), "1 matching project.");
+
+  const badDateRec = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+  badDateRec.starter_issues = {
+    open_count: 1,
+    labels_matched: [null],
+    issues: [{ number: -1, labels: [] }, { number: 5, updated_at: "2026-13-01", labels: [null, "good first issue"] }],
+  };
+  const badDateHtml = projectHtml(badDateRec, "page");
+  assert.ok(!badDateHtml.includes("undefined") && !badDateHtml.includes("NaN") && !badDateHtml.includes("label%3A%22null%22"));
 });
 

@@ -7,6 +7,8 @@ methodology cutoffs, and ``report_pages.Facts``. Nothing is typed by hand or est
 from __future__ import annotations
 
 import json
+import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
@@ -21,6 +23,19 @@ from porchlamp.serve.report_pages import ECOSYSTEM_NAMES, ECOSYSTEM_SLUGS, SITE,
 
 #: Public path of the Good First Issues finder page.
 ISSUES_PATH = "/issues/"
+
+#: Patterns forbidden in any static export (mirrors scripts/export_static.py::_FORBIDDEN) plus URLs.
+_UNSAFE_EXPORT_TEXT_RE = re.compile(
+    r"gh[pousr]_[A-Za-z0-9_]{20,}"
+    r"|github_pat_[A-Za-z0-9_]{20,}"
+    r"|[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z0-9.-]*[A-Za-z]"
+    r"|/(?:home|Users)/[A-Za-z0-9._-]+/"
+    r"|(?:https?:)?//"
+)
+#: Words forbidden in displayed labels on strictly-checked project pages (_BAD_TEXT + registry names).
+_UNSAFE_LABEL_WORD_RE = re.compile(r"\b(?:null|None|NaN|undefined|PyPI|crates\.io|Maven|npm)\b")
+#: Safe single-segment GitHub owner/repo names for envelope path lookup.
+_SAFE_SLUG_PART_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 #: Shields.io Endpoint Schema v1 badge colors by Porchlamp tier.
 TIER_COLORS: Mapping[str, str] = {
@@ -254,7 +269,7 @@ def _is_int(value: Any) -> bool:
 
 
 def _is_num(value: Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
 
 
 def build_repos_index(
@@ -366,6 +381,32 @@ def _parse_iso_dt(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
+def _sanitize_issue_title(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split())[:160]
+    if not cleaned or _UNSAFE_EXPORT_TEXT_RE.search(cleaned):
+        return None
+    return cleaned
+
+
+def _sanitize_newcomer_label(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = " ".join(value.split())[:64]
+    if not cleaned or not gfi_labels.NEWCOMER_ALIAS_RE.search(cleaned):
+        return None
+    if _UNSAFE_EXPORT_TEXT_RE.search(cleaned) or _UNSAFE_LABEL_WORD_RE.search(cleaned):
+        return None
+    return cleaned
+
+
+def _safe_slug_part(value: Any) -> str | None:
+    if not isinstance(value, str) or value in ("", ".", "..") or not _SAFE_SLUG_PART_RE.fullmatch(value):
+        return None
+    return value
+
+
 def build_starter_issues(
     data_dir: Path | None,
     boards: Mapping[str, Mapping[str, Any]],
@@ -375,22 +416,43 @@ def build_starter_issues(
     min_n: int = 10,
     max_per_repo: int = 8,
 ) -> dict[str, Any]:
-    """Export open, unassigned newcomer issues from ``raw/gfi/`` envelopes for ranked repositories."""
+    """Export open, unassigned newcomer issues from ``raw/gfi/`` envelopes for ranked repositories.
+
+    Deterministic (never reads the wall clock): each repository's 90-day recency window is anchored at its
+    envelope's ``fetched_at`` timestamp, falling back to ``as_of``. Output repositories are sorted by
+    ``(rank, owner.lower(), name.lower(), owner, name)`` and deduplicated by lowercase ``owner/name`` and
+    positive integer issue number. Titles and labels matching export-forbidden patterns (tokens, emails,
+    home paths, URLs) or project-page guard words are stripped.
+    """
     gfi_dir = data_dir / "raw" / "gfi" if data_dir is not None else None
-    if gfi_dir is None or not gfi_dir.is_dir():
+    if gfi_dir is None or not gfi_dir.is_dir() or max_per_repo <= 0:
         return {"snapshot_id": snapshot_id, "repo_count": 0, "issue_count": 0, "repos": []}
 
     fallback_as_of = _parse_iso_dt(as_of)
+    raw_rows = [
+        row for row in ((boards.get("balanced") or {}).get("rows") or ())
+        if isinstance(row, Mapping)
+        and _is_int(row.get("rank"))
+        and row["rank"] > 0
+        and _safe_slug_part(row.get("owner")) is not None
+        and _safe_slug_part(row.get("name")) is not None
+    ]
+    raw_rows.sort(key=lambda r: (int(r["rank"]), r["owner"].lower(), r["name"].lower(), r["owner"], r["name"]))
+
     repos: list[dict[str, Any]] = []
-    for row in (boards.get("balanced") or {}).get("rows") or ():
+    seen_slugs: set[str] = set()
+    for row in raw_rows:
         owner = str(row["owner"])
         name = str(row["name"])
+        slug = f"{owner}/{name}".lower()
+        if slug in seen_slugs:
+            continue
         env_path = gfi_dir / f"{owner}__{name}.json"
         if not env_path.is_file():
             continue
         try:
             envelope = json.loads(env_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             continue
         if not isinstance(envelope, Mapping):
             continue
@@ -400,29 +462,54 @@ def build_starter_issues(
         anchor = _parse_iso_dt(envelope.get("fetched_at")) or fallback_as_of
         if anchor is None:
             continue
-        kept = gfi_labels.filter_gfi_issues(parsed.issues, parsed.labels_matched, anchor)
-        if not kept:
+        safe_matched: list[str] = []
+        seen_matched: set[str] = set()
+        for lb in parsed.labels_matched:
+            clean_lb = _sanitize_newcomer_label(lb)
+            if clean_lb and clean_lb.lower() not in seen_matched:
+                seen_matched.add(clean_lb.lower())
+                safe_matched.append(clean_lb)
+        if not safe_matched:
             continue
-        kept.sort(
+        kept_raw = gfi_labels.filter_gfi_issues(parsed.issues, safe_matched, anchor)
+        if not kept_raw:
+            continue
+        deduped: dict[int, Mapping[str, Any]] = {}
+        for item in kept_raw:
+            num = item.get("number")
+            if _is_int(num) and num > 0 and num not in deduped:
+                deduped[num] = item
+        if not deduped:
+            continue
+        kept = sorted(
+            deduped.values(),
             key=lambda item: (_parse_iso_dt(item.get("updated_at")) or datetime.min.replace(tzinfo=timezone.utc), int(item["number"])),
             reverse=True,
         )
-        matched_lower = {lb.lower() for lb in parsed.labels_matched if isinstance(lb, str)}
         shaped_issues: list[dict[str, Any]] = []
         for item in kept[:max_per_repo]:
-            issue_labels = [
-                lb for lb in (item.get("labels") or ())
-                if isinstance(lb, str) and lb.lower() in matched_lower
-            ][:4]
+            raw_labels = gfi_labels._issue_label_names(item.get("labels"))
+            issue_labels: list[str] = []
+            seen_issue_lb: set[str] = set()
+            for lb in raw_labels:
+                clean_lb = _sanitize_newcomer_label(lb)
+                if clean_lb and clean_lb.lower() in seen_matched and clean_lb.lower() not in seen_issue_lb:
+                    seen_issue_lb.add(clean_lb.lower())
+                    issue_labels.append(clean_lb)
+                    if len(issue_labels) >= 4:
+                        break
             shaped: dict[str, Any] = {
                 "number": int(item["number"]),
                 "updated_at": str(item.get("updated_at") or ""),
                 "labels": issue_labels,
             }
-            title = item.get("title")
-            if isinstance(title, str) and title.strip():
-                shaped["title"] = title.strip()[:160]
+            clean_title = _sanitize_issue_title(item.get("title"))
+            if clean_title:
+                shaped["title"] = clean_title
             shaped_issues.append(shaped)
+        if not shaped_issues:
+            continue
+        seen_slugs.add(slug)
         entry: dict[str, Any] = {
             "owner": owner,
             "name": name,
@@ -430,19 +517,19 @@ def build_starter_issues(
             "rank": int(row["rank"]),
             "tier": row.get("tier"),
             "open_count": len(kept),
-            "labels_matched": [lb for lb in parsed.labels_matched if isinstance(lb, str)][:6],
+            "labels_matched": safe_matched[:6],
             "issues": shaped_issues,
         }
         if row.get("tier_ceiling"):
             entry["tier_ceiling"] = row["tier_ceiling"]
         hrs = row.get("first_reply_hours")
         reply_n = row.get("first_reply_n")
-        if _is_num(hrs) and _is_int(reply_n) and reply_n >= min_n:
+        if _is_num(hrs) and hrs >= 0 and _is_int(reply_n) and reply_n >= min_n:
             entry["reply_h"] = round(float(hrs), 4)
             entry["reply_n"] = int(reply_n)
         share = row.get("no_reply_14d_share")
         no_reply_n = row.get("no_reply_14d_n")
-        if _is_num(share) and _is_int(no_reply_n) and no_reply_n >= min_n:
+        if _is_num(share) and 0.0 <= share <= 1.0 and _is_int(no_reply_n) and no_reply_n >= min_n:
             entry["no_reply_share"] = round(float(share), 4)
             entry["no_reply_n"] = int(no_reply_n)
         repos.append(entry)

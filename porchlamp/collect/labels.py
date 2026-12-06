@@ -112,21 +112,26 @@ def _shape_issue(record: Any) -> Optional[dict]:
     PR records are dropped. ``state`` is recorded so a later re-validation
     can exclude closed issues even though the query is state=open.
     """
-    if not isinstance(record, dict) or not isinstance(record.get("number"), int):
+    if not isinstance(record, dict):
+        return None
+    number = record.get("number")
+    if not isinstance(number, int) or isinstance(number, bool) or number <= 0:
         return None
     if record.get("pull_request"):
         return None
     assignee = record.get("assignee")
     shaped = {
-        "number": record["number"],
+        "number": number,
         "state": record.get("state") or "open",
         "assignee": assignee.get("login") if isinstance(assignee, dict) else None,
         "updated_at": record.get("updated_at"),
         "labels": _issue_label_names(record.get("labels")),
     }
     title = record.get("title")
-    if isinstance(title, str) and title.strip():
-        shaped["title"] = title.strip()[:160]
+    if isinstance(title, str):
+        clean_title = " ".join(title.split())[:160]
+        if clean_title:
+            shaped["title"] = clean_title
     return shaped
 
 
@@ -302,10 +307,14 @@ def parse_gfi_envelope(data: Any) -> Optional[GfiResult]:
     if not is_new_gfi_envelope(data):
         return None
     meta = data[0]
+    raw_matched = meta.get("labels_matched")
+    if not isinstance(raw_matched, list):
+        return None
+    raw_queries = meta.get("queries")
     return GfiResult(
-        labels_matched=list(meta.get("labels_matched") or []),
+        labels_matched=[lb for lb in raw_matched if isinstance(lb, str)],
         issues=[issue for issue in data[1:] if isinstance(issue, dict)],
-        queries=list(meta.get("queries") or []),
+        queries=[q for q in raw_queries if isinstance(q, str)] if isinstance(raw_queries, list) else [],
         truncated=bool(meta.get("truncated")),
         fetched_at="",
     )

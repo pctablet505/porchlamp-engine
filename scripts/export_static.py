@@ -926,7 +926,10 @@ def export(
                     rec["starter_issues"] = {
                         "open_count": item["open_count"],
                         "labels_matched": item["labels_matched"],
-                        "issues": item["issues"],
+                        "issues": [
+                            {k: v for k, v in it.items() if k != "title"}
+                            for it in item["issues"]
+                        ],
                     }
         first_prs_record = None
         if first_pull_requests is not None:

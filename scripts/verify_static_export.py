@@ -1957,10 +1957,17 @@ def _expected_project_hooks(
             hooks[f"detail.persona_composites.{lens}.porchlamp"] = _js_fixed(composites[lens]["porchlamp"], 2)
     for i, row in enumerate(similar or []):
         hooks[f"similar.{i}.rank"] = f"{row['rank']:,}"
-    if starter_issues and starter_issues.get("issues"):
-        hooks["starter_issues.open_count"] = f"{int(starter_issues.get('open_count') or len(starter_issues['issues'])):,}"
-        for i, item in enumerate(starter_issues["issues"]):
-            hooks[f"starter_issues.issues.{i}.number"] = str(int(item["number"]))
+    if isinstance(starter_issues, dict) and isinstance(starter_issues.get("issues"), list):
+        valid_items = [
+            it for it in starter_issues["issues"]
+            if isinstance(it, dict) and type(it.get("number")) is int and it["number"] > 0
+        ]
+        if valid_items:
+            oc = starter_issues.get("open_count")
+            open_count = oc if type(oc) is int and oc > 0 else len(valid_items)
+            hooks["starter_issues.open_count"] = f"{open_count:,}"
+            for i, item in enumerate(valid_items):
+                hooks[f"starter_issues.issues.{i}.number"] = str(item["number"])
     return hooks
 
 
@@ -2170,12 +2177,63 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
                 ledger.errors.append(f"project page {directory}/ was published before and the snapshot holds the project, "
                                      "but the export has no page for it")
 
+    from porchlamp.serve import hub_pages
+
     issues_by_repo: dict[tuple[str, str], dict] = {}
     issues_file = site / "data" / sid / "issues.json"
+    ledger.equal("issues.json exists", issues_file.is_file(), True)
+    issues_doc: Any = None
     if issues_file.is_file():
-        for entry in json.loads(issues_file.read_text(encoding="utf-8")).get("repos") or ():
-            if entry.get("owner") and entry.get("name") and entry.get("issues"):
-                issues_by_repo[(entry["owner"], entry["name"])] = entry
+        try:
+            issues_doc = json.loads(issues_file.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            issues_doc = None
+        ledger.equal("issues.json is a JSON object", isinstance(issues_doc, dict), True)
+    if evidence_files is not None:
+        expected_issues = hub_pages.build_starter_issues(
+            evidence_files.data_dir,
+            {"balanced": {"rows": ranked}},
+            snapshot_id=sid,
+            as_of=snapshot["as_of"],
+            min_n=min_n["ttfhr_hours"],
+        )
+        for entry in expected_issues["repos"]:
+            issues_by_repo[(entry["owner"], entry["name"])] = entry
+        if isinstance(issues_doc, dict):
+            ledger.equal("issues.json snapshot_id matches recomputed", issues_doc.get("snapshot_id"), expected_issues["snapshot_id"])
+            ledger.equal("issues.json repo_count matches recomputed", issues_doc.get("repo_count"), expected_issues["repo_count"])
+            ledger.equal("issues.json issue_count matches recomputed", issues_doc.get("issue_count"), expected_issues["issue_count"])
+            got_list = issues_doc.get("repos")
+            ledger.equal("issues.json repos is a list", isinstance(got_list, list), True)
+            if isinstance(got_list, list):
+                got_map = {
+                    f"{r['owner']}/{r['name']}": r
+                    for r in got_list
+                    if isinstance(r, dict) and isinstance(r.get("owner"), str) and isinstance(r.get("name"), str)
+                }
+                want_map = {f"{r['owner']}/{r['name']}": r for r in expected_issues["repos"]}
+                ledger.equal("issues.json missing repos vs recomputed", sorted(set(want_map) - set(got_map))[:5], [])
+                ledger.equal("issues.json extra repos vs recomputed", sorted(set(got_map) - set(want_map))[:5], [])
+                ledger.equal(
+                    "issues.json repo order matches recomputed",
+                    [f"{r['owner']}/{r['name']}" for r in got_list if isinstance(r, dict) and isinstance(r.get("owner"), str) and isinstance(r.get("name"), str)],
+                    [f"{r['owner']}/{r['name']}" for r in expected_issues["repos"]],
+                )
+                for full_slug in sorted(set(got_map) & set(want_map)):
+                    ledger.equal(f"issues.json {full_slug} matches recomputed", got_map[full_slug], want_map[full_slug])
+    elif isinstance(issues_doc, dict):
+        raw_list = issues_doc.get("repos")
+        ledger.equal("issues.json repos is a list", isinstance(raw_list, list), True)
+        if isinstance(raw_list, list):
+            for entry in raw_list:
+                if (
+                    isinstance(entry, dict)
+                    and isinstance(entry.get("owner"), str)
+                    and isinstance(entry.get("name"), str)
+                    and isinstance(entry.get("issues"), list)
+                    and entry["issues"]
+                ):
+                    issues_by_repo[(entry["owner"], entry["name"])] = entry
 
     titles, canonicals, descriptions, hooks_checked = [], [], [], 0
     for (owner, name), (detail, evidence) in records.items():
@@ -2233,12 +2291,13 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
         here = place_of[(owner, name)]
         near = sorted((q for q in by_eco[detail["ecosystem"]] if q != here), key=lambda q: (abs(q - here), q))[:5]
         similar = [ranked[q] for q in sorted(near)]
+        repo_starter = issues_by_repo.get((owner, name))
         before = ledger.checked
         _compare_hooks(
             ledger, who, page.hooks,
             _expected_project_hooks(
                 detail, evidence, standings, similar, answer, words, labels,
-                starter_issues=issues_by_repo.get((owner, name)),
+                starter_issues=repo_starter,
             ),
         )
         hooks_checked += ledger.checked - before
@@ -2253,8 +2312,12 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
         ledger.equal(f"{who} no collapsed section", "<details" in main, False)
         anchors = {"answer", "key-facts", "rating", "pillars", "parameters", "lenses", "evidence", "correction", "similar"}
         anchors |= {f"parameters-{row['pillar']}" for row in evidence}
+        if repo_starter:
+            anchors.add("starter-issues")
         for missing in sorted(anchors - page.ids):
             ledger.errors.append(f"{who}: no element with id {missing!r}")
+        if not repo_starter:
+            ledger.equal(f"{who} has no starter-issues section", "starter-issues" in page.ids, False)
 
         # the links: home, GitHub, Compare, the ecosystem's page, the record's file, the methodology, the issue form, and
         # the similar projects' pages under their names
@@ -2265,6 +2328,12 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
             issue_base + quote(issue_prefix + key, safe="!*'()"),
         ):
             ledger.equal(f"{who} links to {link}", link in page.links, True)
+        if repo_starter:
+            ledger.equal(f"{who} links to /issues/", "/issues/" in page.links, True)
+            for it in repo_starter.get("issues") or ():
+                if isinstance(it, dict) and type(it.get("number")) is int and it["number"] > 0:
+                    issue_url = f"https://github.com/{quote(owner, safe='')}/{quote(name, safe='')}/issues/{it['number']}"
+                    ledger.equal(f"{who} links to {issue_url}", issue_url in page.links, True)
         similar_card = re.search(r'<section class="project-card" id="similar"[^>]*>(.*?)</section>', main, re.S)
         listed = re.findall(r'<li><a href="(/projects/[^"]+)">([^<]+)</a>', similar_card.group(1) if similar_card else "")
         ledger.equal(f"{who} similar projects", [(href, html.unescape(label)) for href, label in listed], [
@@ -2730,6 +2799,167 @@ def verify_lists(db: Path, site: Path, *, report: Optional[dict], log=print) -> 
     return {"pages": len(pages), "hooks": hook_counts, "addresses": sorted(given), "errors": ledger.errors}
 
 
+def _verify_issues_export(
+    site: Path,
+    sid: str,
+    boards: dict[str, dict],
+    min_n: int,
+    ledger: "_Ledger",
+) -> None:
+    """Verify ``data/<sid>/issues.json``, ``issues/index.html``, SEO head tags, and sitemap coverage."""
+    from porchlamp.serve import report_pages as rp
+
+    issues_path = site / "data" / sid / "issues.json"
+    issues_html_path = site / "issues" / "index.html"
+    ledger.equal("issues.json exists", issues_path.is_file(), True)
+    ledger.equal("issues/index.html exists", issues_html_path.is_file(), True)
+
+    raw_repos: Any = None
+    computed_open_total = 0
+    valid_repos: list[dict] = []
+    if issues_path.is_file():
+        try:
+            issues_doc = json.loads(issues_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            issues_doc = None
+        ledger.equal("issues.json is a JSON object", isinstance(issues_doc, dict), True)
+        if isinstance(issues_doc, dict):
+            raw_repos = issues_doc.get("repos")
+            ledger.equal("issues.json snapshot_id", issues_doc.get("snapshot_id"), sid)
+            ledger.equal("issues.json repos is a list", isinstance(raw_repos, list), True)
+            repo_count = issues_doc.get("repo_count")
+            issue_count = issues_doc.get("issue_count")
+            ledger.equal("issues.json repo_count is int", type(repo_count) is int, True)
+            ledger.equal("issues.json issue_count is int", type(issue_count) is int, True)
+            if isinstance(raw_repos, list):
+                balanced_by_key = {
+                    (r["owner"], r["name"]): r
+                    for r in (boards.get("balanced") or {}).get("rows") or ()
+                    if isinstance(r, dict) and isinstance(r.get("owner"), str) and isinstance(r.get("name"), str)
+                }
+                seen_slugs: set[str] = set()
+                prev_order: Optional[tuple[int, str, str, str, str]] = None
+                for idx, entry in enumerate(raw_repos):
+                    if not isinstance(entry, dict):
+                        ledger.equal(f"issues.json repos[{idx}] is a dict", False, True)
+                        continue
+                    owner, name = entry.get("owner"), entry.get("name")
+                    is_ranked = isinstance(owner, str) and isinstance(name, str) and (owner, name) in balanced_by_key
+                    ledger.equal(f"issues.json repos[{idx}] is ranked", is_ranked, True)
+                    if isinstance(owner, str) and isinstance(name, str):
+                        slug = f"{owner}/{name}".lower()
+                        ledger.equal(f"issues.json {owner}/{name} unique slug", slug not in seen_slugs, True)
+                        seen_slugs.add(slug)
+                    if is_ranked:
+                        row = balanced_by_key[(owner, name)]
+                        ledger.equal(f"issues.json {owner}/{name} eco", entry.get("eco"), row.get("ecosystem"))
+                        ledger.equal(f"issues.json {owner}/{name} rank", entry.get("rank"), row.get("rank"))
+                        ledger.equal(f"issues.json {owner}/{name} tier", entry.get("tier"), row.get("tier"))
+                        order_key = (int(row["rank"]), owner.lower(), name.lower(), owner, name)
+                        if prev_order is not None:
+                            ledger.equal(f"issues.json {owner}/{name} rank order", order_key > prev_order, True)
+                        prev_order = order_key
+                        hrs, reply_n = row.get("first_reply_hours"), row.get("first_reply_n")
+                        if (
+                            isinstance(hrs, (int, float)) and not isinstance(hrs, bool)
+                            and math.isfinite(hrs) and hrs >= 0
+                            and type(reply_n) is int and reply_n >= min_n
+                        ):
+                            ledger.equal(f"issues.json {owner}/{name} reply_h", entry.get("reply_h"), round(float(hrs), 4))
+                            ledger.equal(f"issues.json {owner}/{name} reply_n", entry.get("reply_n"), reply_n)
+                        else:
+                            ledger.equal(f"issues.json {owner}/{name} reply_h omitted", "reply_h" in entry, False)
+                        share, no_reply_n = row.get("no_reply_14d_share"), row.get("no_reply_14d_n")
+                        if (
+                            isinstance(share, (int, float)) and not isinstance(share, bool)
+                            and math.isfinite(share) and 0.0 <= share <= 1.0
+                            and type(no_reply_n) is int and no_reply_n >= min_n
+                        ):
+                            ledger.equal(f"issues.json {owner}/{name} no_reply_share", entry.get("no_reply_share"), round(float(share), 4))
+                            ledger.equal(f"issues.json {owner}/{name} no_reply_n", entry.get("no_reply_n"), no_reply_n)
+                        else:
+                            ledger.equal(f"issues.json {owner}/{name} no_reply_share omitted", "no_reply_share" in entry, False)
+                    oc = entry.get("open_count")
+                    items = entry.get("issues")
+                    ledger.equal(f"issues.json repos[{idx}] open_count >= 1", type(oc) is int and oc >= 1, True)
+                    ledger.equal(f"issues.json repos[{idx}] issues non-empty", isinstance(items, list) and len(items) >= 1, True)
+                    if type(oc) is int and oc >= 1:
+                        computed_open_total += oc
+                        if isinstance(items, list):
+                            ledger.equal(f"issues.json repos[{idx}] open_count >= len(issues)", oc >= len(items), True)
+                    if isinstance(items, list):
+                        seen_nums: set[int] = set()
+                        for j, it in enumerate(items):
+                            valid_it = (
+                                isinstance(it, dict)
+                                and type(it.get("number")) is int
+                                and it["number"] > 0
+                                and it["number"] not in seen_nums
+                                and isinstance(it.get("labels"), list)
+                            )
+                            ledger.equal(f"issues.json repos[{idx}].issues[{j}] valid", valid_it, True)
+                            if isinstance(it, dict) and type(it.get("number")) is int:
+                                seen_nums.add(it["number"])
+                    if (
+                        is_ranked
+                        and isinstance(items, list)
+                        and items
+                        and isinstance(items[0], dict)
+                        and type(items[0].get("number")) is int
+                        and items[0]["number"] > 0
+                    ):
+                        valid_repos.append(entry)
+                ledger.equal("issues.json repo_count", repo_count, len(raw_repos))
+                ledger.equal("issues.json issue_count", issue_count, computed_open_total)
+
+    sitemap_pages = site / "sitemap-pages.xml"
+    sitemap_locs = (
+        set(re.findall(r"<loc>https://porchlamp\.org(/[^<]*)</loc>", sitemap_pages.read_text(encoding="utf-8")))
+        if sitemap_pages.is_file()
+        else set()
+    )
+    ledger.equal("/issues/ is in sitemap-pages.xml", "/issues/" in sitemap_locs, True)
+
+    if issues_html_path.is_file():
+        issues_html = issues_html_path.read_text(encoding="utf-8")
+        expected_title = f"{rp.copy_js_string('ISSUES_H1')} | Porchlamp"
+        expected_desc = rp.copy_js_string("ISSUES_LEDE")
+        ledger.equal("issues/index.html renders issues view", 'data-issues-page="true"' in issues_html, True)
+        ledger.equal("issues/index.html title", [html.unescape(t) for t in re.findall(r"<title>([^<]*)</title>", issues_html)], [expected_title])
+        ledger.equal(
+            "issues/index.html meta description",
+            [html.unescape(d) for d in re.findall(r'<meta name="description" content="([^"]*)"', issues_html)],
+            [expected_desc],
+        )
+        ledger.equal("issues/index.html canonical address", re.findall(r'<link rel="canonical" href="([^"]*)"', issues_html), [f"{SITE_ORIGIN}/issues/"])
+        ledger.equal("issues/index.html og:type", '<meta property="og:type" content="website">' in issues_html, True)
+        ledger.equal("issues/index.html og:image", f'<meta property="og:image" content="{SITE_ORIGIN}/og.png">' in issues_html, True)
+        ledger.equal("issues/index.html twitter:card", '<meta name="twitter:card" content="summary_large_image">' in issues_html, True)
+        ledger.equal("issues/index.html robots", _robots_meta(issues_html), [rp.DEFAULT_ROBOTS])
+
+        issues_main = _report_main(issues_html) or ""
+        issues_parsed = read_page(issues_main)
+        issues_hooks = [(k, v) for k, v in issues_parsed.hooks if k.startswith("issues.")]
+        if isinstance(raw_repos, list) and raw_repos:
+            hook_map = dict(issues_hooks)
+            ledger.equal("issues/index.html repo_count hook", hook_map.get("issues.repo_count"), f"{len(raw_repos):,}")
+            ledger.equal("issues/index.html issue_count hook", hook_map.get("issues.issue_count"), f"{computed_open_total:,}")
+            rendered_links = set(issues_parsed.links)
+            for entry in valid_repos:
+                o, n = entry["owner"], entry["name"]
+                first_num = entry["issues"][0]["number"]
+                ledger.equal(f"issues/index.html links to {o}/{n}", f"/projects/{o.lower()}/{n.lower()}/" in rendered_links, True)
+                ledger.equal(
+                    f"issues/index.html links to {o}/{n}#{first_num}",
+                    f"https://github.com/{quote(o, safe='')}/{quote(n, safe='')}/issues/{first_num}" in rendered_links,
+                    True,
+                )
+        elif isinstance(raw_repos, list):
+            ledger.equal("issues/index.html empty snapshot has no issues hooks", issues_hooks, [])
+            ledger.equal("issues/index.html empty snapshot message", rp.copy_js_string("ISSUES_NONE_IN_SNAPSHOT") in _plain(issues_main), True)
+            ledger.equal("issues/index.html empty snapshot hides controls", 'class="issues-controls"' in issues_main, False)
+
+
 def _verify_hub_extras(
     db: Path,
     site: Path,
@@ -2838,23 +3068,7 @@ def _verify_hub_extras(
         for slug in sorted(set(got_repos) & set(want_repos)):
             ledger.equal(f"repos-index.json {slug}", got_repos[slug], want_repos[slug])
 
-    issues_path = site / "data" / sid / "issues.json"
-    issues_html_path = site / "issues" / "index.html"
-    ledger.equal("issues.json exists", issues_path.is_file(), True)
-    ledger.equal("issues/index.html exists", issues_html_path.is_file(), True)
-    if issues_path.is_file():
-        issues_doc = json.loads(issues_path.read_text(encoding="utf-8"))
-        issue_repos = issues_doc.get("repos") if isinstance(issues_doc.get("repos"), list) else []
-        ledger.equal("issues.json snapshot_id", issues_doc.get("snapshot_id"), sid)
-        ledger.equal("issues.json repo_count", issues_doc.get("repo_count"), len(issue_repos))
-        ledger.equal("issues.json issue_count", issues_doc.get("issue_count"), sum(int(r.get("open_count") or 0) for r in issue_repos))
-        if issues_html_path.is_file():
-            issues_html = issues_html_path.read_text(encoding="utf-8")
-            ledger.equal("issues/index.html renders issues view", 'data-issues-page="true"' in issues_html, True)
-            if issue_repos:
-                issues_hooks = dict(read_page(_report_main(issues_html) or "").hooks)
-                ledger.equal("issues/index.html repo_count hook", issues_hooks.get("issues.repo_count"), f"{len(issue_repos):,}")
-                ledger.equal("issues/index.html issue_count hook", issues_hooks.get("issues.issue_count"), f"{issues_doc['issue_count']:,}")
+    _verify_issues_export(site, sid, boards, min_n, ledger)
 
     latest_ptr = site / "data" / "latest.json"
     if latest_ptr.is_file():

@@ -1715,6 +1715,7 @@ export const ISSUES_SORT_REPLY = "Fastest reply";
 export const ISSUES_EMPTY = "No starter issues match the current filter.";
 export const ISSUES_NONE_IN_SNAPSHOT = "No open newcomer issues are exported in this snapshot.";
 export const ISSUES_SUMMARY = "{repos} ranked projects with {issues} open, unassigned newcomer issues.";
+export const ISSUES_STATUS_COUNT_ONE = "1 matching project.";
 export const ISSUES_STATUS_COUNT = "{count} matching projects.";
 export const ISSUES_SHOWING = "Showing {shown} of {total} matching projects.";
 export const ISSUES_UPDATED_LABEL = "updated";

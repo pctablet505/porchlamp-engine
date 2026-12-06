@@ -1751,6 +1751,7 @@ p.cell-numeric {
 .issues-repo-title {
   margin: 0;
   font-size: var(--text-body-lg);
+  overflow-wrap: break-word;
 }
 
 .issues-repo-meta {
@@ -1771,6 +1772,7 @@ p.cell-numeric {
 .starter-issue-item {
   font-size: var(--text-body-md);
   line-height: 1.5;
+  overflow-wrap: break-word;
 }
 
 .issue-number-link {

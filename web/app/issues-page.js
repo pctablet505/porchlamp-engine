@@ -1,8 +1,9 @@
 // issues-page.js — progressive enhancement for /issues/ (views/issues.js): filters the static issues.json index
 // client-side by language, reply speed, or project/label query with zero external requests.
 
+import * as copy from "./copy.js";
 import { fetchIssues } from "./api.js";
-import { filterIssueRepos, issuesStatusText, renderIssuesList } from "./views/issues.js";
+import { issuesStatusText, renderFilteredIssues } from "./views/issues.js";
 
 const form = document.querySelector("[data-issues-form]");
 const ecoSelect = document.querySelector("[data-issues-eco]");
@@ -11,15 +12,28 @@ const queryInput = document.querySelector("[data-issues-q]");
 const results = document.getElementById("issues-results");
 const status = document.getElementById("issues-status");
 
+const SLUG_TO_ECO = Object.fromEntries(Object.entries(copy.ECOSYSTEM_SLUGS).map(([code, slug]) => [slug, code]));
+
+function normalizeEco(raw, validValues) {
+  const val = String(raw || "").trim().toLowerCase();
+  if (!val) return "";
+  if (validValues.has(val)) return val;
+  const mapped = SLUG_TO_ECO[val];
+  return mapped && validValues.has(mapped) ? mapped : "";
+}
+
 if (form && ecoSelect && sortSelect && queryInput && results) {
   let cachedDoc = null;
+  let interacted = false;
+  const validEcos = new Set(Array.from(ecoSelect.options, (opt) => opt.value));
   const params = new URLSearchParams(location.search);
-  if (params.get("eco")) ecoSelect.value = params.get("eco");
+  const initialEco = normalizeEco(params.get("eco"), validEcos);
+  if (initialEco) ecoSelect.value = initialEco;
   if (params.get("sort") === "reply") sortSelect.value = "reply";
   if (params.get("q")) queryInput.value = params.get("q");
 
   const currentFilters = () => ({
-    eco: ecoSelect.value || "",
+    eco: validEcos.has(ecoSelect.value) ? ecoSelect.value : "",
     sort: sortSelect.value === "reply" ? "reply" : "rank",
     q: queryInput.value || "",
   });
@@ -30,31 +44,40 @@ if (form && ecoSelect && sortSelect && queryInput && results) {
     if (filters.sort === "reply") next.set("sort", "reply");
     if (filters.q.trim()) next.set("q", filters.q.trim());
     const qs = next.toString();
-    history.replaceState(null, "", qs ? `${location.pathname}?${qs}` : location.pathname);
+    const hash = location.hash || "";
+    history.replaceState(null, "", `${location.pathname}${qs ? `?${qs}` : ""}${hash}`);
   };
 
   const renderNow = () => {
     if (!cachedDoc) return;
     const filters = currentFilters();
-    results.innerHTML = renderIssuesList(cachedDoc, filters);
-    if (status) {
-      const count = filterIssueRepos(cachedDoc.repos, filters).length;
-      status.textContent = issuesStatusText(count);
-    }
+    const { html, count } = renderFilteredIssues(cachedDoc, filters);
+    results.innerHTML = html;
+    if (status) status.textContent = issuesStatusText(count);
     syncUrl(filters);
   };
 
+  const onControlChange = () => {
+    interacted = true;
+    renderNow();
+  };
+
+  ecoSelect.addEventListener("change", onControlChange);
+  sortSelect.addEventListener("change", onControlChange);
+  queryInput.addEventListener("input", onControlChange);
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    renderNow();
+    onControlChange();
   });
 
-  fetchIssues().then((answer) => {
-    if (!answer.ok || !answer.data) return;
-    cachedDoc = answer.data;
-    ecoSelect.addEventListener("change", renderNow);
-    sortSelect.addEventListener("change", renderNow);
-    queryInput.addEventListener("input", renderNow);
-    if (params.get("eco") || params.get("sort") || params.get("q")) renderNow();
-  });
+  fetchIssues()
+    .then((answer) => {
+      if (!answer.ok || !answer.data) return;
+      cachedDoc = answer.data;
+      const filters = currentFilters();
+      if (interacted || filters.eco || filters.sort !== "rank" || filters.q.trim()) {
+        renderNow();
+      }
+    })
+    .catch(() => {});
 }
