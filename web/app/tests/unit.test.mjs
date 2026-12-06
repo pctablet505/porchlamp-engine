@@ -4799,8 +4799,8 @@ const LIST_COPY = [
   "NOT_RANKED_LIST_NAMES", "NOT_RANKED_LIST_PAGE_OF", "NOT_RANKED_LIST_REASONS", "NOT_RANKED_LIST_COUNT", "NOT_RANKED_LIST_TEST",
   "NOT_RANKED_LIST_ROW", "NOT_RANKED_LIST_ROW_BLACK_HOLE", "NOT_RANKED_LIST_PAGES_LABEL", "NOT_RANKED_LISTS_LABEL",
   "NOT_RANKED_LISTS_ITEM",
-  // empirical hub findings & Shields.io live JSON copy (HC-006 / Wave 1)
-  "HUB_FINDINGS_LABEL", "HUB_FINDINGS_ECOSYSTEM_SPEED", "HUB_FINDINGS_LIST_SPEED", "HUB_FINDINGS_SILENCE", "HUB_FINDINGS_LEADERS", "HUB_QA_HEADING",
+  // empirical hub findings & Shields.io live JSON copy
+  "HUB_FINDINGS_LABEL", "HUB_FINDINGS_ECOSYSTEM_SPEED", "HUB_FINDINGS_LIST_SPEED", "HUB_FINDINGS_SILENCE", "HUB_FINDINGS_LEADERS", "HUB_FINDINGS_SINGLE_LEADER", "HUB_FINDINGS_FASTEST_LEADER",
   "SHIELDS_BADGE_HEADING", "SHIELDS_BADGE_COPY_LABEL",
 ];
 /** copy.js's own strings that no view reads (its functions fill them): read from its source, as the verifier reads them. */
@@ -5784,7 +5784,7 @@ test("DEF-18: configure initial Balanced preset label & suspicion flag humanizat
   assert.match(cfgHtml, /data-weight-mode-label="true">Balanced<\/p>/);
 });
 
-test("HC-006 & Shields: curated hub findings, FAQ block, and Shields.io live endpoint badge render cleanly", () => {
+test("HC-006 & Shields: curated hub summary strip and Shields.io live endpoint badge render cleanly without FAQ boilerplate", () => {
   const hubsDoc = {
     snapshot_id: "2026-11-10",
     deadline_days: "14",
@@ -5805,7 +5805,6 @@ test("HC-006 & Shields: curated hub findings, FAQ block, and Shields.io live end
         fastest_repo: "dtolnay/serde",
         fastest_repo_path: "/projects/dtolnay/serde/",
         fastest_reply_text: "1.2 hours median reply",
-        faq: [{ q: "How fast do Rust projects reply?", a: "Median reply is 5.2 hours." }],
       },
     },
   };
@@ -5820,12 +5819,40 @@ test("HC-006 & Shields: curated hub findings, FAQ block, and Shields.io live end
   const html = renderListHead(state);
   assert.ok(html.includes('data-hub-findings="true"'));
   assert.ok(html.includes('data-v="hub.median_reply">5.2 hours</span>'));
-  assert.ok(html.includes("Across <span data-v=\"hub.measured_reply\">412</span> measured Rust repositories"));
+  assert.ok(html.includes('Measured Rust projects (<span data-v="hub.measured_reply">412</span>)'));
   assert.ok(html.includes('href="/projects/rust-lang/cargo/"'));
-  assert.ok(html.includes('<dl class="hub-faq"><dt>How fast do Rust projects reply?</dt><dd>Median reply is 5.2 hours.</dd></dl>'));
+  assert.ok(html.includes('data-v="hub.fastest_repo">dtolnay/serde</span>'));
+  assert.ok(html.includes('data-v="hub.fastest_reply">1.2 hours median reply</span>'));
+  assert.ok(!html.includes("hub-faq"), "curated hub does not emit repetitive FAQ boilerplate");
   assert.equal(renderListHead({ ...state, query: "serde" }).includes("data-hub-findings"), false, "drops findings under search");
   assert.equal(renderListHead({ ...state, persona: "ai_assisted" }).includes("data-hub-findings"), false, "drops findings when persona changes");
   assert.equal(renderListHead({ ...state, sort: "-coverage" }).includes("data-hub-findings"), false, "drops findings when sort changes");
+
+  const fastestHubState = {
+    ...defaultState(),
+    tab: "ranked",
+    sort: "first_reply",
+    pageSize: 50,
+    hubs: {
+      ...hubsDoc,
+      hubs: {
+        "/fastest-replies/": {
+          ...hubsDoc.hubs["/rust/"],
+          id: "fastest-replies",
+          path: "/fastest-replies/",
+          kind: "fastest",
+          top_repo: "dtolnay/serde",
+          top_repo_path: "/projects/dtolnay/serde/",
+          top_reply_text: "#42 · 1.2 hours median reply",
+        },
+      },
+    },
+  };
+  const fastestHtml = renderListHead(fastestHubState);
+  assert.ok(fastestHtml.includes("Fastest measured reply:"), "fastest hub uses fastest-only leader copy");
+  assert.ok(!fastestHtml.includes("Top ranked"), "fastest hub does not falsely claim Top ranked");
+  assert.ok(!fastestHtml.includes('data-v="hub.top_repo"'), "fastest hub omits hub.top_repo hook");
+  assert.ok(fastestHtml.includes('data-v="hub.fastest_repo">dtolnay/serde</span>'));
 
   const subHubState = {
     ...defaultState(),
@@ -5841,12 +5868,17 @@ test("HC-006 & Shields: curated hub findings, FAQ block, and Shields.io live end
           id: "rust-first-timers",
           path: "/rust/first-timers/",
           kind: "ecosystem-lens",
+          fastest_repo: "rust-lang/cargo",
+          fastest_repo_path: "/projects/rust-lang/cargo/",
+          fastest_reply_text: "4.1 hours median reply",
         },
       },
     },
   };
   const subHtml = renderListHead(subHubState);
-  assert.ok(subHtml.includes("measured repositories on this list"), "sub-hub uses list-scoped copy, not whole ecosystem");
+  assert.ok(subHtml.includes("Measured projects here ("), "sub-hub uses list-scoped copy, not whole ecosystem");
+  assert.ok(subHtml.includes("Top ranked and fastest measured reply:"), "equal leader deduplicates top and fastest mention");
+  assert.ok(!subHtml.includes('data-v="hub.fastest_repo"'), "equal leader emits top_repo hook once");
 
   const frame = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "404.html"), "utf8");
   const renderedHubPage = drawPage(
@@ -5854,7 +5886,7 @@ test("HC-006 & Shields: curated hub findings, FAQ block, and Shields.io live end
     { path: "rust/index.html", view: "ranked", address: "/rust/" },
     { snapshot: SNAPSHOT_DOC, report: REPORT_EXAMPLE, methodology: METHODOLOGY_DOC, leaderboard: listBoard(LIST_ROWS, { total: 474 }), hubs: hubsDoc }
   );
-  assert.ok(renderedHubPage.includes('"@type":"FAQPage"'));
+  assert.ok(!renderedHubPage.includes('"@type":"FAQPage"'), "prerendered hub emits no FAQPage JSON-LD");
   assert.ok(renderedHubPage.includes('data-hub-findings="true"'));
 
   const md = copy.shieldsBadgeMarkdown(badgeRow(), SITE_BASE);

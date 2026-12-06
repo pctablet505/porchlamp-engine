@@ -934,32 +934,13 @@ input.control::placeholder {
 
 .hub-findings-summary,
 .hub-findings-leaders {
-  margin: 0 0 var(--space-xs);
-  font-size: var(--text-body-md);
-  line-height: 1.45;
-}
-
-.hub-faq-heading {
-  margin: var(--space-xs) 0;
-  font-size: var(--text-body-lg);
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.hub-faq {
   margin: 0;
   font-size: var(--text-body-md);
   line-height: 1.45;
 }
 
-.hub-faq dt {
-  font-weight: 600;
+.hub-findings-summary + .hub-findings-leaders {
   margin-top: var(--space-xs);
-}
-
-.hub-faq dd {
-  margin: var(--space-2xs) 0 0;
-  color: var(--text-secondary);
 }
 
 .shields-badge-head {

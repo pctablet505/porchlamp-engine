@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from statistics import median
 from typing import Any
 
-from porchlamp.serve.project_pages import percent_text, project_path, project_url, reply_time_text
+from porchlamp.serve.project_pages import percent_text, project_path, reply_time_text
 from porchlamp.serve.report_pages import ECOSYSTEM_NAMES, ECOSYSTEM_SLUGS, SITE, fmt_int, pct0, pct1
 
 #: Shields.io Endpoint Schema v1 badge colors by Porchlamp tier.
@@ -24,12 +24,6 @@ TIER_COLORS: Mapping[str, str] = {
 }
 BADGE_LABEL = "porchlamp"
 FAST_REPLY_HOURS = 24.0
-_HUB_LENS_PHRASES: Mapping[str, str] = {
-    "first_timer": "first-time contributors",
-    "career_capital": "engineers building career capital",
-    "senior_systems": "senior systems engineers",
-    "ai_assisted": "AI-assisted contributors",
-}
 
 
 def _cut_rows(route: Mapping[str, Any], boards: Mapping[str, Mapping[str, Any]], *, min_n: int) -> list[dict[str, Any]]:
@@ -80,88 +74,6 @@ def _row_label(row: Mapping[str, Any], min_n: int) -> str:
     return f"#{row['rank']} · Tier {row.get('tier') or '?'}"
 
 
-def _build_faq(
-    route: Mapping[str, Any],
-    *,
-    kind: str,
-    stats: Mapping[str, Any],
-    deadline_days: int,
-    eco_fact: Any,
-) -> list[dict[str, str]]:
-    fixed = route.get("fixed") or {}
-    eco = fixed.get("eco")
-    persona = fixed.get("persona") or "balanced"
-    eco_name = ECOSYSTEM_NAMES[eco] if eco else None
-    lens_phrase = _HUB_LENS_PHRASES.get(persona, "contributors")
-
-    subject = (
-        f"{eco_name} open-source projects for {lens_phrase}"
-        if kind == "ecosystem-lens"
-        else f"{eco_name} open-source projects"
-        if eco_name
-        else f"open-source projects for {lens_phrase}"
-        if kind == "lens"
-        else "open-source projects with measured reply times"
-    )
-    faqs: list[dict[str, str]] = []
-
-    if stats["measured_reply"] > 0 and stats["median_reply_text"]:
-        q1 = (
-            f"How fast do {eco_name} open-source projects reply to pull requests?"
-            if eco_name and kind == "ecosystem"
-            else f"How fast do ranked {subject} reply to pull requests?"
-        )
-        parts = [
-            f"Across {fmt_int(stats['measured_reply'])} measured projects in this list ({fmt_int(stats['ranked'])} ranked overall), "
-            f"the median time to a first human reply is {stats['median_reply_text']}, and {stats['fast_24h_share_text']}% answer within 24 hours."
-        ]
-        if stats["median_no_reply_text"] is not None:
-            parts.append(
-                f"In the typical measured project, {stats['median_no_reply_text']}% of outside pull requests received no maintainer response, merge or close within {deadline_days} days."
-            )
-        faqs.append({"q": q1, "a": " ".join(parts)})
-
-    counts = _eco_fact_counts(eco_fact)
-    if counts is not None and kind == "ecosystem":
-        judged, black_holes = counts
-        bh_share = pct1(black_holes, judged)
-        faqs.append({
-            "q": f"Do active {eco_name} repositories leave pull requests unanswered?",
-            "a": (
-                f"Of {fmt_int(judged)} evaluated {eco_name} repositories, {fmt_int(black_holes)} ({bh_share}%) "
-                f"left most outside pull requests without a human reply, review, merge or close within {deadline_days} days or since. "
-                f"Another {fmt_int(stats['ranked'])} {eco_name} repositories met Porchlamp's evidence floor and are ranked."
-            ),
-        })
-
-    if stats["top_repo"] and stats["fastest_repo"]:
-        if kind == "ecosystem-lens":
-            q_top = f"Which {eco_name} projects are best for {lens_phrase}?"
-        elif kind == "ecosystem":
-            q_top = f"Which {eco_name} projects rank highest for pull request responsiveness?"
-        elif kind == "lens":
-            q_top = f"Which open-source projects are top ranked for {lens_phrase}?"
-        else:
-            q_top = "Which open-source projects reply fastest to outside pull requests?"
-        extra = ""
-        if eco_name and kind == "ecosystem":
-            slug = ECOSYSTEM_SLUGS[eco]
-            extra = f" First-time contributors can filter specifically at {SITE}/{slug}/first-timers/."
-        if stats["top_repo"] == stats["fastest_repo"]:
-            answer = (
-                f"{stats['top_repo']} leads this view ({stats['top_reply_text']}) and also has the fastest measured "
-                f"median first human reply ({stats['fastest_reply_text']}).{extra}"
-            )
-        else:
-            answer = (
-                f"{stats['top_repo']} ranks first ({stats['top_reply_text']}) on this view, while "
-                f"{stats['fastest_repo']} has the fastest measured median first human reply ({stats['fastest_reply_text']}).{extra}"
-            )
-        faqs.append({"q": q_top, "a": answer})
-
-    return faqs
-
-
 def _deadline_days(methodology: Mapping[str, Any], report_facts: Any) -> int:
     if isinstance(report_facts, Mapping):
         val = (report_facts.get("values") or {}).get("deadline_days")
@@ -183,7 +95,7 @@ def build_hubs(
     methodology: Mapping[str, Any],
     report_facts: Any = None,
 ) -> dict[str, Any]:
-    """Empirical metrics and Q&A answers for every curated language and lens hub route."""
+    """Measured reply-time summary metrics for every curated language and lens hub route."""
     deadline_days = _deadline_days(methodology, report_facts)
     min_n = next(p["min_n"] for p in methodology["parameters"] if p["input_id"] == "ttfhr_hours")
     if isinstance(report_facts, Mapping):
@@ -260,31 +172,12 @@ def build_hubs(
                 "black_holes_text": fmt_int(black_holes),
                 "black_hole_share_text": pct1(black_holes, judged),
             })
-        stats["faq"] = _build_faq(route, kind=kind, stats=stats, deadline_days=deadline_days, eco_fact=eco_fact)
         hubs[path] = stats
 
     return {
         "snapshot_id": snapshot_id,
         "deadline_days": str(deadline_days),
         "hubs": hubs,
-    }
-
-
-def faq_jsonld(faqs: Sequence[Mapping[str, str]], url: str) -> dict[str, Any]:
-    """Schema.org ``FAQPage`` structured data matching a hub's visible questions and answers."""
-    return {
-        "@context": "https://schema.org",
-        "@type": "FAQPage",
-        "@id": f"{url}#faq",
-        "url": url,
-        "mainEntity": [
-            {
-                "@type": "Question",
-                "name": item["q"],
-                "acceptedAnswer": {"@type": "Answer", "text": item["a"]},
-            }
-            for item in faqs
-        ],
     }
 
 
@@ -372,22 +265,23 @@ def latest_pointer(snapshot: Mapping[str, Any], manifest: Mapping[str, Any]) -> 
     }
 
 
-def _repo_table_rows(rows: Sequence[Mapping[str, Any]], *, min_n: int, limit: int) -> list[str]:
+def _repo_table_rows(rows: Sequence[Mapping[str, Any]], *, min_n: int, limit: int, base_url: str = SITE) -> list[str]:
     selected = list(rows[:limit])
     if not selected:
         return ["No qualifying repositories in this snapshot."]
+    root = base_url.rstrip("/")
     lines = [
-        "| # | Repository | Tier | Median first reply | No reply (14d) | Porchlamp |",
+        "| # | Repository | Tier | Median first reply | No reply (14d) | Score |",
         "|---:|---|:---:|---:|---:|---:|",
     ]
     for idx, row in enumerate(selected, start=1):
         full = f"{row['owner']}/{row['name']}"
-        page = project_url(row["owner"], row["name"])
+        page = f"{root}/{project_path(row['owner'], row['name'])}"
         hrs = row.get("first_reply_hours")
-        reply = reply_time_text(float(hrs)) if isinstance(hrs, (int, float)) and (row.get("first_reply_n") or 0) >= min_n else "—"
+        reply = reply_time_text(float(hrs)) if isinstance(hrs, (int, float)) and (row.get("first_reply_n") or 0) >= min_n else "-"
         share = row.get("no_reply_14d_share")
-        no_rep = percent_text(float(share)) if isinstance(share, (int, float)) and (row.get("no_reply_14d_n") or 0) >= min_n else "—"
-        tier = row.get("tier") or "—"
+        no_rep = percent_text(float(share)) if isinstance(share, (int, float)) and (row.get("no_reply_14d_n") or 0) >= min_n else "-"
+        tier = row.get("tier") or "-"
         score = f"{float(row['porchlamp']):.2f}"
         lines.append(f"| {idx} | [{full}]({page}) | `{tier}` | {reply} | {no_rep} | {score} |")
     return lines
@@ -417,28 +311,28 @@ def render_contrib_list(
     )
 
     sections = [
-        "# Open Source Projects to Contribute To (Ranked by Maintainer Reply Rate)",
+        "# Open source projects to contribute to",
         "",
-        f"Data from **[Porchlamp]({base}/)** ({snapshot_meta}).",
-        "Unlike star lists, every repository below is ranked by whether maintainers actually reply to, review, and merge pull requests from outside contributors.",
+        "Projects ranked by what happens to a stranger's pull request, not by stars.",
+        f"Data from [Porchlamp]({base}/) ({snapshot_meta}).",
         "",
-        "## Quick Links by Language & Goal",
+        "## By language and lens",
         "",
         *(
-            f"- **[{ECOSYSTEM_NAMES[eco]}]({base}/{slug}/)** — [Beginners / First-Timers]({base}/{slug}/first-timers/) · [Fastest Replies]({base}/{slug}/fastest-replies/)"
+            f"- [{ECOSYSTEM_NAMES[eco]}]({base}/{slug}/): [first-timers]({base}/{slug}/first-timers/) · [fastest replies]({base}/{slug}/fastest-replies/)"
             for eco, slug in ECOSYSTEM_SLUGS.items()
         ),
-        f"- **[All First-Timer Friendly Projects]({base}/first-timers/)** · **[Fastest Replies Overall]({base}/fastest-replies/)** · **[Research Report: Black Holes]({base}/black-holes/)**",
+        f"- All languages: [first-timers]({base}/first-timers/) · [fastest replies]({base}/fastest-replies/) · [first pull requests report]({base}/first-pull-requests/)",
         "",
-        f"## Top {top_overall} Overall Responsive Open Source Projects",
+        f"## Top {top_overall} overall",
         "",
-        *_repo_table_rows(balanced, min_n=min_n, limit=top_overall),
+        *_repo_table_rows(balanced, min_n=min_n, limit=top_overall, base_url=base),
         "",
-        f"## Top {top_overall} Open Source Projects for First-Time Contributors",
+        f"## Top {top_overall} for first-time contributors",
         "",
-        f"Projects that merged newcomers' pull requests or keep unclaimed newcomer issues ready ([live filter]({base}/first-timers/)).",
+        f"Projects that merged newcomers' pull requests or keep unclaimed newcomer issues open ([full list]({base}/first-timers/)).",
         "",
-        *_repo_table_rows(first_timers, min_n=min_n, limit=top_overall),
+        *_repo_table_rows(first_timers, min_n=min_n, limit=top_overall, base_url=base),
     ]
 
     for eco, slug in ECOSYSTEM_SLUGS.items():
@@ -448,17 +342,17 @@ def render_contrib_list(
             continue
         sections.extend([
             "",
-            f"## Top {min(top_per_ecosystem, len(eco_rows))} {eco_name} Projects ([all {len(eco_rows):,} on Porchlamp]({base}/{slug}/))",
+            f"## Top {min(top_per_ecosystem, len(eco_rows))} {eco_name} ([all {len(eco_rows):,}]({base}/{slug}/))",
             "",
-            *_repo_table_rows(eco_rows, min_n=min_n, limit=top_per_ecosystem),
+            *_repo_table_rows(eco_rows, min_n=min_n, limit=top_per_ecosystem, base_url=base),
         ])
 
     sections.extend([
         "",
         "---",
         "",
-        f"Auto-generated from verified static snapshot `{snapshot_id}` (`{base}/data/latest.json`). Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).",
-        f"Source engine: https://github.com/pctablet505/porchlamp-engine · Methodology: {base}/methodology/",
+        f"Generated from snapshot `{snapshot_id}` (`{base}/data/latest.json`). Data licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).",
+        f"Engine: https://github.com/pctablet505/porchlamp-engine · Methodology: {base}/methodology/",
         "",
     ])
     return "\n".join(sections)
