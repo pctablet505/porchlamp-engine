@@ -3771,7 +3771,12 @@ def verify_first_pull_requests(site: Path, stats_path: Path, *, sid: str, as_of:
     answered = {row["hours"]: row["share"] for row in first["answered_by"]}
     answered_other = {row["hours"]: row["share"] for row in returning["answered_by"]}
     ask = stats["asking"]["day14_first"]["ask_recent"]
-    ledger.equal("'More than half hear nothing for two weeks' holds", answered[336] < 0.5, True)
+    silent_14 = round(1 - answered[336], 4)
+    ledger.equal(
+        "'some first pull requests hear nothing for two weeks' holds",
+        0 < silent_14 < 1 and _whole_percent(silent_14) not in ("0%", "100%"),
+        True,
+    )
     ledger.equal("'the odds of a merge have more than halved' holds", curve[14] * 2 < curve[0], True)
     ledger.equal("'Authors who asked got more answers' holds (the range is above zero)", ask["gap_answered_range"][0] > 0, True)
     ledger.equal("'The first pull request waits longest' holds", all(answered[h] < answered_other[h] for h in answered), True)

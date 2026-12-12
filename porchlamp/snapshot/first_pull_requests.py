@@ -14,7 +14,7 @@ response (D-IN-2), a merge and a close by the project's people. Each record is o
 
 A pull request is a **first** when its author has no earlier one in the project's ``author_history`` or in the window, and
 **returning** when they have. A record that was cut at its cap (``truncated``) cannot tell the two apart, so its project is
-in neither group: most of the busiest projects are missing from every first or returning figure. A deleted account is in
+in neither group and is left out of every first or returning figure. A deleted account is in
 neither group either.
 
 Fields (shares are fractions, rounded to 4 places):
