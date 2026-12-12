@@ -237,3 +237,28 @@ def test_a_page_whose_numbers_drop_a_side_claim_passes_with_its_other_wording(tm
     assert errors_of(site, stats_path, as_of) == []
     sentences = json.loads((site / "data" / SID / page_module.DATA_FILE).read_text(encoding="utf-8"))["sentences"]
     assert all(sentences[key] == page_module.ALTERNATE_SENTENCES[key] for key in keys)
+
+
+def test_verifier_accepts_silent_share_under_half_and_rejects_zero_or_hundred_percent(tmp_path: Path) -> None:
+    """The independent verifier accepts a real <50% silent share (e.g. 42%) and rejects 0%/100% displayed boundaries."""
+    def _december_like(stats: dict) -> None:
+        for hours, first_share, returning_share in (
+            (336, 0.5765, 0.7159),
+            (720, 0.6401, 0.7729),
+            (1440, 0.6945, 0.8148),
+            (2160, 0.7294, 0.8384),
+        ):
+            stats_tests.set_answered(stats, "first", hours, first_share)
+            stats_tests.set_answered(stats, "returning", hours, returning_share)
+
+    site = tmp_path / "site"
+    stats_path, as_of, _ = build(site, breaks=_december_like)
+    assert errors_of(site, stats_path, as_of) == []
+
+    for bad_answered in (0.996, 0.004):
+        tampered = json.loads(stats_path.read_text(encoding="utf-8"))
+        stats_tests.set_answered(tampered, "first", 336, bad_answered)
+        tampered_path = tmp_path / f"stats-{bad_answered}.json"
+        tampered_path.write_text(json.dumps(tampered), encoding="utf-8")
+        errors = errors_of(site, tampered_path, as_of)
+        assert any("some first pull requests hear nothing for two weeks" in e for e in errors), (bad_answered, errors)

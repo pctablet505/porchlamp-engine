@@ -182,7 +182,8 @@ def check_claims(stats: Mapping[str, Any], projects: Sequence[Mapping[str, Any]]
     guard(stats_file.COMPARE_FIRST_PRS == (15, 30, 60), "under 15 first pull requests, 15 to 30, 30 to 60")
     guard(SUBSTANTIVE_COMMENT_MIN_CHARS == 40, "A reply needs at least 40 characters")
     guard((stats_file.WEEKDAY_MIN_WEEKDAY, stats_file.WEEKDAY_MIN_WEEKEND) == (30, 10), "at least 30 weekday and 10 weekend pull requests")
-    guard(0 < 1 - answered[_TWO_WEEKS] < 1, "some first pull requests hear nothing for two weeks")
+    silent_14 = round(1 - answered[_TWO_WEEKS], 4)
+    guard(0 < silent_14 < 1 and pct(silent_14) not in ("0%", "100%"), "some first pull requests hear nothing for two weeks")
     shares = [curve[day]["merged"] for day in sorted(curve)]
     guard(all(a > b for a, b in zip(shares, shares[1:])), "the longer the silence, the lower the odds of a merge")
     guard(curve[14]["merged"] < curve[0]["merged"] / 2, "the odds of a merge have more than halved")
@@ -355,7 +356,7 @@ SENTENCES: dict[str, Any] = {
     "first_note": "The time scale is logarithmic, and the shares allow for pull requests too young to tell or closed by their author. {first} first and {returning} returning pull requests.",
     "week_heading": "Weekend pull requests wait longer",
     "week_text": "Inside the same project, weekday pull requests beat weekend ones in {weekday_better} of {weekday_projects} projects, by a median of {weekday_gap} percentage points.",
-    "week_note": "All outside pull requests, days in UTC, including projects whose history record is cut off and that the first and returning figures leave out, so don't compare these shares with those. The inside-a-project figure uses projects with at least 30 weekday and 10 weekend pull requests. Weekend senders may differ from weekday ones, which that comparison only partly removes.",
+    "week_note": "All outside pull requests, days in UTC, including projects without a full history record that the first and returning figures leave out, so don't compare these shares with those. The inside-a-project figure uses projects with at least 30 weekday and 10 weekend pull requests. Weekend senders may differ from weekday ones, which that comparison only partly removes.",
     "who_heading": "In {top_bin} of {who_projects} projects, one person gives 90% or more of the first answers",
     "who_text": "Count who gives the first answer to each outside pull request, and the median project has {median_people} people giving first answers at all. In {over_half} of these projects, one person gives more than half of them. Fame barely changes it: among {large_projects} projects with {large_stars} stars or more, it's {large_over_half}, with a median of {large_people} people.",
     "who_note": "Only projects with at least 20 first answers we could attribute to a person. Known bots are left out; a few automation accounts that look like people remain.",
@@ -364,7 +365,7 @@ SENTENCES: dict[str, Any] = {
     "method": [
         "Data. Porchlamp's {snapshot_id} snapshot holds {outside_prs} outside pull requests opened from {window_start} to {window_end}, across {projects} projects with a record. These results read {read} of them, those with recorded replies after the rules below.",
         "Left out. Bots, drafts never marked ready, accounts under {min_account_days} days old, and project members, including anyone the record shows merging or closing someone else's pull request, whatever GitHub's label says. In very busy projects, replies are read from the snapshot's even random sample.",
-        "First pull request. The author has no earlier pull request to that project in its record of the past 365 days or in the window. Every pull request here opened in the last six months, so the look-back runs from about six months to a year. Projects whose history record is cut off at its cap cannot tell, so they are left out of the split. The split covers {known} of the {read} pull requests read, {known_share}.",
+        "First pull request. The author has no earlier pull request to that project in its record of the past 365 days or in the window. Every pull request here opened in the last six months, so the look-back runs from about six months to a year. Projects without a full history record cannot tell, so they are left out of the split. The split covers {known} of the {read} pull requests read, {known_share}.",
         "Which results use what. The waiting curve, the answered-by curve and the listed projects use first pull requests only. So do the asking figures unless a line says all outside pull requests, and the answered and merged shares beside who answers. The weekday results and who gives the first answers use all outside pull requests.",
         "Who answers. The person behind the first answer to each outside pull request: who wrote the reply or review, or who merged it. Known bots are left out. A project counts once, whatever its size, so the shares beside who answers are the median project's. The comparison of similar projects uses bands of stars (under 3,000, 3,000 to 10,000, 10,000 to 30,000, 30,000 or more) and of first pull requests (under 15, 15 to 30, 30 to 60, 60 or more), and the 95% range comes from resampling projects.",
         "An answer. The earliest reply or review from the project's people, a merge, or a close by them. A reply needs at least 40 characters, and automated greetings and replies from bots don't count. The clock starts when a draft is marked ready.",

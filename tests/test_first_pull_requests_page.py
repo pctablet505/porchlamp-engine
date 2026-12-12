@@ -212,7 +212,9 @@ def set_answered(stats: dict, name: str, hours: int, share: float) -> None:
 
 
 def _break_silent_zero(stats): set_answered(stats, "first", 336, 1.0)
+def _break_silent_rounds_zero(stats): set_answered(stats, "first", 336, 0.996)
 def _break_silent_all(stats): set_answered(stats, "first", 336, 0.0)
+def _break_silent_rounds_all(stats): set_answered(stats, "first", 336, 0.004)
 def _break_rising(stats): set_merged(stats, "first", 60, 0.095)
 def _break_cut(stats):
     set_merged(stats, "first", 0, 0.25)
@@ -283,7 +285,14 @@ def test_the_method_has_no_stale_or_stray_lines() -> None:
 def test_wait_text_reports_measured_silent_share_under_half_without_overstating() -> None:
     """When full 365-day author histories raise coverage and drop silent_14 below 50%, export still succeeds cleanly."""
     stats = good_stats()
-    set_answered(stats, "first", 336, 0.5765)
+    for hours, first_share, returning_share in (
+        (336, 0.5765, 0.7159),
+        (720, 0.6401, 0.7729),
+        (1440, 0.6945, 0.8148),
+        (2160, 0.7294, 0.8384),
+    ):
+        set_answered(stats, "first", hours, first_share)
+        set_answered(stats, "returning", hours, returning_share)
     built = record(stats)
     assert built["values"]["silent_14"] == "42%"
     assert built["sentences"]["wait_text"].startswith("{silent_14} of first pull requests hear nothing")
@@ -331,7 +340,9 @@ def test_the_page_says_merged_not_best_and_no_comment_means_after_the_first_hour
 
 @pytest.mark.parametrize("breaks, claim", [
     (_break_silent_zero, "some first pull requests"),
+    (_break_silent_rounds_zero, "some first pull requests"),
     (_break_silent_all, "some first pull requests"),
+    (_break_silent_rounds_all, "some first pull requests"),
     (_break_rising, "lower the odds"),
     (_break_cut, "more than halved"),
     (_break_ask, "asked got more"),
