@@ -2,9 +2,9 @@
 
 The words answer the owner, not the machine: ``headline`` and ``detail`` say what they must do, or that there is nothing to
 do, and ``answers`` say whether it is running, done and safe. What only they can do is an alert of level ``attention``: the
-app sends it as a message, and the first one is the top line. A hold that ends by itself (battery, heat, network, GitHub's
-limits) is neither; it is told under "Is it running?". ``state`` and ``reason`` are the machine's own view, by which the
-app keeps the phone awake.
+app sends it as a message, and the first one is the top line. A hold that ends by itself (a low battery on the charger,
+heat, network, GitHub's limits) is neither; it is told under "Is it running?". A low battery without a charger is the top
+line, but no message. ``state`` and ``reason`` are the machine's own view, by which the app keeps the phone awake.
 
 Every number is measured: progress from the engine's per-repo lines of the current pass (``RunState``) against the
 pass's repo count, the days of a run from its step markers, the data use from the counters. The progress samples and the
