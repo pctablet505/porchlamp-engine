@@ -781,6 +781,14 @@ input.control::placeholder {
   white-space: nowrap;
 }
 
+/* The rank, where the list is in rank order (components/table.js repoLineHtml). */
+.repo-rank {
+  flex: none;
+  margin-right: var(--space-xs);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
 .repo-line .eco-chip {
   flex: none;
   white-space: nowrap;
@@ -843,7 +851,7 @@ input.control::placeholder {
   height: 68px;
   box-sizing: border-box;
   overflow: hidden;
-  margin-bottom: 12px; /* 180 + 12 = components/table.js CARD_HEIGHT_PX (192), the list's windowing pitch */
+  margin-bottom: 12px; /* 68 + 12 = components/table.js CARD_HEIGHT_PX (80), the list's windowing pitch */
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);

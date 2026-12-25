@@ -30,10 +30,11 @@ Query parameter semantics (fixture-server contract):
   fixture stub's.
 - `eco`: exact match against `ecosystem` (case-insensitive), unfiltered when
   omitted or empty.
-- `q`: case-insensitive substring match against `"owner/name"`.
+- `q`: case-insensitive substring match against `"owner/name"`; a project of
+  exactly that name comes first.
 - `sort`: one of `rank, porchlamp, coverage, tier, p_responsiveness,
-  p_criticality, p_governance, p_rigor, p_accessibility` (the columns Screen
-  A allows sorting on — U-3 vanity columns are never sortable, and this
+  p_criticality, p_governance, p_rigor, p_accessibility, answered` (the
+  fields Screen A sorts on — U-3 vanity columns are never sortable, and this
   server rejects any other value with 400). A leading `-` reverses the
   field's natural "best first" direction. Default `rank` (ascending — rank 1
   first). `tier` sorts by tier ordinal S > A > B > C > D > F. This encoding
@@ -123,6 +124,7 @@ DEFAULT_FIXTURES_DIR = REPO_ROOT / "tests" / "fixtures" / "ui"
 SORTABLE_FIELDS = {
     "rank", "porchlamp", "coverage", "tier",
     "p_responsiveness", "p_criticality", "p_governance", "p_rigor", "p_accessibility",
+    "answered",
 }
 #: 20/50/100/500/1000, default 20 — defined
 #: once in porchlamp/serve/contract.py, imported here so the fixture server and
@@ -518,6 +520,9 @@ class FixtureStore:
         def sort_key(row: dict[str, Any]):
             if field == "tier":
                 value = TIER_ORDER.get(row.get("tier") or "F", 6)
+            elif field == "answered":
+                unanswered = row.get("no_reply_14d_share")
+                value = float("-inf") if unanswered is None else -unanswered
             else:
                 value = row.get(field)
                 if value is None:
@@ -528,6 +533,8 @@ class FixtureStore:
         # every score/coverage field descending (higher is better).
         best_first_ascending = field in ("rank", "tier")
         rows.sort(key=sort_key, reverse=(not best_first_ascending) != reverse_flag)
+        if q:
+            rows.sort(key=lambda r: q.lower() not in (r["name"].lower(), f"{r['owner']}/{r['name']}".lower()))
 
         total = len(rows)
         start = (page - 1) * page_size

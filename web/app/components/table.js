@@ -9,7 +9,7 @@ import * as copy from "../copy.js";
 import { renderCoverageBadge, renderQuadrant, renderSuspicionIcon, renderTierCell } from "./badge.js";
 import { renderSparkbarGroup } from "./sparkbar.js";
 import { projectPath } from "../routes.js";
-import { percentWhole, replyTimeShort } from "../views/project.js";
+import { answeredPercent, percentWhole, replyTimeShort } from "../views/project.js";
 import { escapeHtml } from "../escape.js";
 
 // web/prerender.mjs escapes the page heads it writes with escape.js's escape, which it imports from here.
@@ -242,9 +242,9 @@ export function noReplyHtml(row) {
   return typeof row.no_reply_14d_share === "number" ? escapeHtml(percentWhole(row.no_reply_14d_share)) : copy.MISSING_VALUE;
 }
 
-/** The share of outside pull requests answered within the deadline, or the dash when it is not measured. */
+/** The share of outside pull requests answered within the deadline, or that too few were counted to give one. */
 export function answeredHtml(row) {
-  return row.no_reply_14d_share == null ? copy.MISSING_VALUE : `<b>${Math.round(100 * (1 - row.no_reply_14d_share))}%</b>`;
+  return row.no_reply_14d_share == null ? escapeHtml(copy.PROJECT_NUMBER_NONE) : `<b>${answeredPercent(row.no_reply_14d_share)}</b>`;
 }
 
 /**
@@ -254,14 +254,11 @@ export function answeredHtml(row) {
  * two paths cannot render different markup for the same data.
  */
 export function rowCells(row, opts) {
-  const { previousRow = null, showPersonaDelta = false, top = false } = opts || {};
-  const tied = isTieMate(row, previousRow);
-  const tieMark = tied
-    ? `<span class="tie-mark" tabindex="0" title="${escapeHtml(copy.tieTooltip(decidingTieLevel(row, previousRow)))}">${copy.TIE_MARK}</span>`
-    : "";
+  const { previousRow = null, showPersonaDelta = false, top = false, ranked = false } = opts || {};
+  const tied = ranked && isTieMate(row, previousRow);
 
   const cells = [
-    { key: "repository", html: repoLineHtml(row, showPersonaDelta) },
+    { key: "repository", html: repoLineHtml(row, showPersonaDelta, ranked) },
     { key: "answered", html: answeredHtml(row), numeric: true },
     { key: "first_reply", html: firstReplyHtml(row, top), numeric: true },
   ];
@@ -285,11 +282,13 @@ export function repoLinkHtml(row, onLens = false) {
 
 /**
  * The name line of a row and a card: the name (`repoLinkHtml`), which shortens with "…" when the line is too narrow,
- * and the ecosystem's chip beside it, always whole (styles/components.css `.repo-line`).
+ * and the ecosystem's chip beside it, always whole (styles/components.css `.repo-line`). A list in rank order
+ * (`ranked`) puts the rank before the name, so its order shows.
  */
-export function repoLineHtml(row, onLens = false) {
+export function repoLineHtml(row, onLens = false, ranked = false) {
   return (
-    `<span class="repo-line"><span class="repo-line-name">${repoLinkHtml(row, onLens)}</span>` +
+    `<span class="repo-line">${ranked ? `<span class="repo-rank">#${row.rank}</span>` : ""}` +
+    `<span class="repo-line-name">${repoLinkHtml(row, onLens)}</span>` +
     `<span class="eco-chip">${escapeHtml(copy.ecosystemName(row.ecosystem))}</span></span>`
   );
 }
@@ -410,17 +409,18 @@ export const CARD_HEIGHT_PX = 80;
 // app.js patches through, on the same keyed-diff path as the desktop
 // table (the keyed-diff path applies at every breakpoint). ---
 
+/** A card's answer: the share answered, or why there is none. */
+function cardAnswerHtml(row, short) {
+  if (row.no_reply_14d_share == null) return escapeHtml(copy.CARD_NO_NUMBER.replace("{reason}", copy.CARD_TOO_FEW));
+  return `${answeredHtml(row)} ${escapeHtml(short ? copy.CARD_ANSWERED_SHORT : copy.CARD_ANSWERED)}`;
+}
+
 function cardInnerHtml(row, opts) {
-  const { previousRow = null, showPersonaDelta = false, top = false, noReplyLabel = null } = opts || {};
-  const tied = isTieMate(row, previousRow);
-  const tieMark = tied
-    ? `<span class="tie-mark" title="${escapeHtml(copy.tieTooltip(decidingTieLevel(row, previousRow)))}">${copy.TIE_MARK}</span>`
-    : "";
+  const { previousRow = null, showPersonaDelta = false, top = false, ranked = false } = opts || {};
+  const tied = ranked && isTieMate(row, previousRow);
   const html =
-    `<div>${repoLineHtml(row, showPersonaDelta)}</div>` +
-    `<div class="leaderboard-card-replies">` +
-    `${answeredHtml(row)} ${escapeHtml(copy.CARD_ANSWERED)}` +
-    `</div>`;
+    `<div>${repoLineHtml(row, showPersonaDelta, ranked)}</div>` +
+    `<div class="leaderboard-card-replies">${top ? `${firstReplyHtml(row)} ${escapeHtml(copy.CARD_FIRST_REPLY)} · ` : ""}${cardAnswerHtml(row, top)}</div>`;
   return { html, tied };
 }
 

@@ -43,6 +43,7 @@ import {
   urlSyncMode,
   PAGE_SIZES,
   DEFAULT_PAGE_SIZE,
+  DEFAULT_SORT,
   PILLAR_IDS,
   BALANCED_WEIGHTS,
   PERSONA_PRESET_WEIGHTS,
@@ -1175,7 +1176,7 @@ export function boot(win = window, doc = document) {
       persona: state.persona,
       eco: state.ecosystem,
       q: state.query,
-      sort: state.tab === "ranked" ? state.sort : (state.rankedSort || "rank"),
+      sort: state.tab === "ranked" ? state.sort : (state.rankedSort || DEFAULT_SORT),
       page: state.tab === "ranked" ? state.page : (state.rankedPage ?? 1),
       page_size: state.tab === "ranked" ? state.pageSize : (state.rankedPageSize ?? 20),
     };
@@ -2544,7 +2545,7 @@ export function boot(win = window, doc = document) {
     // going from ?eco=pypi back to no eco at all), so every address-owned
     // field is reset to its default before re-applying what the address names.
     const defaults = {
-      persona: "balanced", ecosystem: "", query: "", sort: "rank",
+      persona: "balanced", ecosystem: "", query: "", sort: DEFAULT_SORT,
       page: 1, pageSize: DEFAULT_PAGE_SIZE, tab: "ranked", repo: null, missingPath: null,
       weights: { ...BALANCED_WEIGHTS }, compareRepos: [], notRankedReason: null,
     };

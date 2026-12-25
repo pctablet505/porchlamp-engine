@@ -18,7 +18,13 @@ export const NAV_LEADERBOARD = "Leaderboard";
 /** The leaderboard view's own heading (visually hidden): the name people search for. */
 export const LEADERBOARD_HEADING = "Porchlamp rankings";
 export const HOME_QUESTION = "Will they answer your pull request?";
+/** After the share answered, on a card; the short form follows the reply time on a fastest-reply list. */
 export const CARD_ANSWERED = "answered within two weeks";
+export const CARD_ANSWERED_SHORT = "answered";
+export const CARD_FIRST_REPLY = "to a first reply";
+/** In place of the share, where there is none: {reason} is CARD_TOO_FEW or a not-ranked project's reason. */
+export const CARD_NO_NUMBER = "No number: {reason}";
+export const CARD_TOO_FEW = "too few pull requests to tell";
 export const NAV_NOT_RANKED = "Not ranked";
 
 export const TAB_RANKED = "Ranked";
@@ -1500,6 +1506,8 @@ export const PROJECT_NUMBER_LABEL = "Answered within two weeks";
 export const PROJECT_NUMBER_TEXT = "of {count} pull requests from outside the project: a reply, a review, a merge or a close.";
 export const PROJECT_NUMBER_WAIT = "When someone answers, it usually takes {time}.";
 export const PROJECT_NUMBER_NEWCOMERS = "Newcomers, people with nothing merged here in the past year: {merged} of their {count} decided pull requests were merged.";
+/** In place of the number of a ranked project below the share's minimum sample, on its page and in the table. */
+export const PROJECT_NUMBER_NONE = "Too few to tell";
 export const PROJECT_MORE = "All measurements";
 /** The page's lede; {date} is the snapshot date. */
 export const PROJECT_LEDE = "What happens to a stranger's pull request here, in the Porchlamp snapshot of {date}.";

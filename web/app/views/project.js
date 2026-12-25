@@ -102,6 +102,9 @@ export const daysText = (hours) => String(Number(decimalHalfUp(hours, 1n, 24n, 1
 const shareText = (fraction) => decimalHalfUp(fraction, 100n, 1n, 1);
 /** A fraction as a whole percent, half up from its printed decimal (project_pages.percent_text: 0.6667 -> "67%"). */
 export const percentWhole = (fraction) => `${decimalHalfUp(fraction, 100n, 1n, 0)}%`;
+/** The share answered, from the share left unanswered: what that leaves of 100 as it prints, so "60% got none" always
+ *  stands beside "40%" answered. */
+export const answeredPercent = (unanswered) => `${100 - Number(decimalHalfUp(unanswered, 100n, 1n, 0))}%`;
 
 /** The median first reply, in words (project_pages.reply_time_text): minutes under an hour ("24 minutes"), hours under 48
  *  ("3.9 hours"), else days ("6.2 days") and, as the key facts print it, the hours too ("6.2 days (148.3 hours)"). */

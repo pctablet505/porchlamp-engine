@@ -130,15 +130,19 @@ export function normalizeRepoParam(value) {
   return slug ? `${slug.owner}/${slug.name}` : value;
 }
 
+/** The order of a list whose address names none: by the share of outside pull requests answered, the number its rows
+ *  show. The ranking's own pages and the lenses' lists are in rank order (routes.js `fixed`, `defaults`). */
+export const DEFAULT_SORT = "answered";
+
 export function defaultState() {
   return {
     persona: "balanced",
     ecosystem: "",
     query: "",
-    sort: "rank",
+    sort: DEFAULT_SORT,
     page: 1,
     pageSize: DEFAULT_PAGE_SIZE,
-    rankedSort: "rank",
+    rankedSort: DEFAULT_SORT,
     rankedPage: 1,
     rankedPageSize: DEFAULT_PAGE_SIZE,
     leaderboardSignature: null,
@@ -254,6 +258,7 @@ export const VALID_SORT_FIELDS = Object.freeze(new Set([
   "p_governance",
   "p_rigor",
   "p_accessibility",
+  "answered",
   "first_reply",
 ]));
 
@@ -268,7 +273,7 @@ const QUERY_FIELDS = Object.freeze({
   q: { read: (value) => ({ query: normalizeQuery(value) }), write: (state) => state.query || null },
   sort: {
     read: (value) => (VALID_SORT_FIELDS.has(value.startsWith("-") ? value.slice(1) : value) ? { sort: value } : null),
-    write: (state) => (state.sort && state.sort !== "rank" ? state.sort : null),
+    write: (state) => (state.sort && state.sort !== DEFAULT_SORT ? state.sort : null),
   },
   page: {
     read: (value) => {
@@ -331,7 +336,7 @@ const LIST_FIELDS = Object.freeze({
   persona: { state: "persona", value: "balanced" },
   eco: { state: "ecosystem", value: "" },
   q: { state: "query", value: "" },
-  sort: { state: "sort", value: "rank" },
+  sort: { state: "sort", value: DEFAULT_SORT },
   page: { state: "page", value: 1 },
   page_size: { state: "pageSize", value: DEFAULT_PAGE_SIZE },
   reason: { state: "notRankedReason", value: null },
@@ -342,6 +347,11 @@ const owns = (object, key) => Boolean(object) && Object.prototype.hasOwnProperty
 /** A field's value where `route`'s address does not name it. */
 function routeDefault(route, key) {
   return owns(route.defaults, key) ? route.defaults[key] : LIST_FIELDS[key].value;
+}
+
+/** The order of `route`'s list where its address names no other. */
+export function routeSort(route) {
+  return owns(route.fixed, "sort") ? fixedValue(route, "sort") : routeDefault(route, "sort");
 }
 
 /** The value `route`'s path fixes a field at (null in the table is the field at its default). */
@@ -868,7 +878,7 @@ export function reduce(state, action) {
         ? {
             rankedPage: 1,
             rankedPageSize: DEFAULT_PAGE_SIZE,
-            rankedSort: "rank",
+            rankedSort: DEFAULT_SORT,
             notRankedPage: 1,
             notRankedPageSize: DEFAULT_PAGE_SIZE,
             configurePage: 1,
@@ -963,15 +973,15 @@ export function reduce(state, action) {
           notRankedPageSize: DEFAULT_PAGE_SIZE,
           page: 1,
           pageSize: DEFAULT_PAGE_SIZE,
-          sort: "rank",
+          sort: DEFAULT_SORT,
         };
       }
       if (state.tab === "ranked" && state.sort === "first_reply" && action.tab === "ranked") {
         const defaultSize = state.ecosystem ? 50 : DEFAULT_PAGE_SIZE;
         return {
           ...state,
-          sort: "rank",
-          rankedSort: "rank",
+          sort: DEFAULT_SORT,
+          rankedSort: DEFAULT_SORT,
           page: 1,
           rankedPage: 1,
           pageSize: defaultSize,
@@ -993,7 +1003,7 @@ export function reduce(state, action) {
           tab: action.tab,
           page: state.notRankedPage,
           pageSize: state.notRankedPageSize,
-          sort: "rank",
+          sort: DEFAULT_SORT,
         };
       }
       if (action.tab === "configure") {
@@ -1011,7 +1021,7 @@ export function reduce(state, action) {
           tab: action.tab,
           page: state.rankedPage ?? 1,
           pageSize: state.rankedPageSize ?? DEFAULT_PAGE_SIZE,
-          sort: state.rankedSort || "rank",
+          sort: state.rankedSort || DEFAULT_SORT,
         };
       }
       return {
@@ -1019,7 +1029,7 @@ export function reduce(state, action) {
         tab: action.tab,
         page: 1,
         pageSize: DEFAULT_PAGE_SIZE,
-        sort: "rank",
+        sort: DEFAULT_SORT,
       };
     }
     case "SET_PAGE":

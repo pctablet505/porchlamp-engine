@@ -157,7 +157,7 @@ def bucket_of(owner: str, name: str) -> str:
 def sort_keys(pillars: tuple[str, ...]) -> tuple[str, ...]:
     """Every ``sort`` value ``/leaderboard`` accepts (``porchlamp.serve.app.
     _translate_sort``), both directions."""
-    fields = ("rank", "porchlamp", "coverage", "tier") + tuple(f"p_{p}" for p in pillars) + ("first_reply",)
+    fields = ("rank", "porchlamp", "coverage", "tier") + tuple(f"p_{p}" for p in pillars) + ("answered", "first_reply")
     return tuple(s for f in fields for s in (f, f"-{f}"))
 
 

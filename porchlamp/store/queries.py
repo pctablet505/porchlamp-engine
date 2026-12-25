@@ -151,9 +151,11 @@ REPROJECT_CANDIDATE_SQL: str = f"eligible = 1 AND routed IS NOT '{ROUTED_OFF_PLA
 
 #: `06` section 3 A / D-TIE-1: the only columns a leaderboard may sort on --
 #: vanity fields (stars, forks, downloads) are never sortable (U-3).
-#: ``first_reply`` is the median first human reply (``ttfhr_hours``), fastest
-#: first (:func:`_build_order_by`).
-ALLOWED_SORT_FIELDS: Tuple[str, ...] = ("rank", "porchlamp", "coverage", "tier") + _PILLAR_NAMES + ("first_reply",)
+#: ``answered`` is the share of outside pull requests answered within the
+#: deadline (one minus ``gr14_ghost_rate``), highest first, and ``first_reply``
+#: the median first human reply (``ttfhr_hours``), fastest first
+#: (:func:`_build_order_by`).
+ALLOWED_SORT_FIELDS: Tuple[str, ...] = ("rank", "porchlamp", "coverage", "tier") + _PILLAR_NAMES + ("answered", "first_reply")
 
 #: The two reply measures every leaderboard row carries, from the project's
 #: own evidence (the ``params`` table, as ``/repos/{owner}/{name}/evidence``
@@ -170,6 +172,8 @@ REPLY_SELECT_SQL: str = ", ".join(
 #: The median first reply in hours, for ``ORDER BY`` only (the row's value is
 #: decoded in Python, as the evidence endpoint decodes it).
 _FIRST_REPLY_ORDER_SQL: str = "(CASE WHEN first_reply.measured = 1 THEN CAST(first_reply.raw_value AS REAL) END)"
+#: The share left unanswered, likewise: ``NULL`` below the parameter's minimum sample.
+_NO_REPLY_ORDER_SQL: str = "(CASE WHEN no_reply_14d.measured = 1 THEN CAST(no_reply_14d.raw_value AS REAL) END)"
 
 
 def with_reply(record: Dict[str, Any]) -> Dict[str, Any]:
@@ -303,6 +307,10 @@ def _build_order_by(
         return f"{_tier_index_sql(tier_expr)} {direction} NULLS LAST, {default}"
     if sort in _PILLAR_SORT_FIELDS:
         return f"p_{sort} {direction} NULLS LAST, {default}"
+    if sort == "answered":
+        # The best share answered is the smallest share left unanswered. A project with too few pull requests to measure
+        # it comes last either way, and equal shares keep the ranking's order.
+        return f"{_NO_REPLY_ORDER_SQL} {'ASC' if descending else 'DESC'} NULLS LAST, {default}"
     if sort == "first_reply":
         # The best first reply is the fastest, the fewest hours: ``descending`` (best first, as for every other
         # field) orders the hours up. A project without a measured median comes last either way.
@@ -391,6 +399,15 @@ def _search_filter(q: Optional[str]) -> Tuple[str, List[str]]:
         " OR instr(lower(r.owner || '/' || r.name), lower(?)) > 0)",
         [q, q, q],
     )
+
+
+def _exact_name_first(q: Optional[str]) -> Tuple[str, List[str]]:
+    """The first level of a search's order: a project whose own name, or
+    ``owner/name``, is what was typed comes before every other match (without
+    it a search for ``react`` lists ``react-jsonschema-form`` first)."""
+    if not q:
+        return "", []
+    return "(CASE WHEN lower(r.name) = lower(?) OR lower(r.owner || '/' || r.name) = lower(?) THEN 0 ELSE 1 END), ", [q, q]
 
 
 def _ecosystem_filter(ecosystem: Optional[str]) -> Tuple[str, List[str]]:
@@ -497,7 +514,8 @@ def list_ranked(
     ``True``.
 
     ``ecosystem``: exact match. ``q``: case-insensitive owner/name substring
-    (`06` section 2). ``sort``: :func:`_build_order_by` (``ValueError`` on
+    (`06` section 2), a project of exactly that name first
+    (:func:`_exact_name_first`). ``sort``: :func:`_build_order_by` (``ValueError`` on
     an unknown value, naming :data:`ALLOWED_SORT_FIELDS` -- U-3, vanity
     fields are never sortable and are not even a valid input here). ``sort``
     changes PAGE ORDER only -- ``rank``/``tie_group`` (balanced, the stored
@@ -525,6 +543,8 @@ def list_ranked(
     extra_where = eco_sql + q_sql
     extra_params = [*eco_params, *q_params]
 
+    exact_sql, exact_params = _exact_name_first(q)
+
     if persona == "balanced":
         order_expr = _build_order_by(sort, "ROUND(porchlamp, 2)", "coverage", "tier", descending=descending)
         where = f"r.snapshot_id = ? AND r.rated = 1{extra_where}"
@@ -535,10 +555,10 @@ def list_ranked(
             SELECT r.*, s.benchmark_version AS benchmark_version, {REPLY_SELECT_SQL}
             FROM repositories r JOIN snapshots s ON r.snapshot_id = s.id{REPLY_JOIN_SQL}
             WHERE {where}
-            ORDER BY {order_expr}
+            ORDER BY {exact_sql}{order_expr}
             LIMIT ? OFFSET ?
         """
-        columns, raw_rows = _fetch(conn, sql, [*params, limit, offset])
+        columns, raw_rows = _fetch(conn, sql, [*params, *exact_params, limit, offset])
         return [with_reply(row_to_dict(columns, row)) for row in raw_rows], total
 
     paths = _persona_paths(persona)
@@ -579,10 +599,10 @@ def list_ranked(
         JOIN repositories r ON rk.id = r.id
         JOIN snapshots s ON r.snapshot_id = s.id{REPLY_JOIN_SQL}
         WHERE 1=1{extra_where}
-        ORDER BY {display_order_expr}
+        ORDER BY {exact_sql}{display_order_expr}
         LIMIT ? OFFSET ?
     """
-    columns, raw_rows = _fetch(conn, sql, [*proj_select_params, *extra_params, limit, offset])
+    columns, raw_rows = _fetch(conn, sql, [*proj_select_params, *extra_params, *exact_params, limit, offset])
     rows = []
     for raw in raw_rows:
         record = with_reply(row_to_dict(columns, raw))

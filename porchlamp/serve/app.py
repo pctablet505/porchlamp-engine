@@ -709,13 +709,13 @@ def _matrix_point(point: Mapping[str, Any]) -> Optional[MatrixPoint]:
 _SORT_BASE = ("rank", "porchlamp", "coverage", "tier")
 #: Sorts after the pillars, in the order the export lists them (`sort_keys`, the manifest's `sort_fields`): the
 #: static site's answer to a bad `sort` names the fields in that order, so this one must too.
-_SORT_AFTER_PILLARS = ("first_reply",)
+_SORT_AFTER_PILLARS = ("answered", "first_reply")
 
 
 def _translate_sort(sort: Optional[str]) -> tuple:
     """Translate sort parameter from API representation to store query format.
     The store's `ALLOWED_SORT_FIELDS` are bare (`rank`/`porchlamp`/`coverage`/
-    `tier`/`<pillar>`/`first_reply`); the API additionally accepts `p_<pillar>`
+    `tier`/`<pillar>`/`answered`/`first_reply`); the API additionally accepts `p_<pillar>`
     (translated to `<pillar>`) and an optional leading `-` for direction.
     Returns `(field, descending)`."""
     if sort is None:

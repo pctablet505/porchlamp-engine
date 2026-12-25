@@ -49,6 +49,7 @@ import {
   notRankedTabCount,
   requestSignature,
   routeForState,
+  routeSort,
 } from "../state.js";
 import { routeById, routePath, routeTitle } from "../routes.js";
 import { parseRepoSlug } from "../livecheck.js";
@@ -679,8 +680,7 @@ export function renderHubFindings(state) {
   if (!route || !route.view || listKind(route) === "rankings") return "";
   const fixed = route.fixed || {};
   const defaultPersona = fixed.persona || "balanced";
-  const defaultSort = fixed.sort || "rank";
-  if (state.persona !== defaultPersona || (state.sort || "rank") !== defaultSort) return "";
+  if (state.persona !== defaultPersona || state.sort !== routeSort(route)) return "";
   const entry = state.hubs && state.hubs.hubs ? state.hubs.hubs[route.path] : null;
   if (!entry || !entry.measured_reply || !entry.median_reply_text) return "";
 
@@ -776,15 +776,15 @@ export function syncListHead(root, state, drawn) {
   return html;
 }
 
-/** The shell's head, the same in every shape and in the prerendered board: a list's own head, banner, findings, the
- *  home's browse block (only at `/`), tabs, counts. */
+/** The shell's head, the same in every shape and in the prerendered board: a list's own head, or at `/` the question
+ *  the rows answer, then the two tabs. */
 function shellHeader(state) {
   const counts = state.leaderboard ? state.leaderboard.counts : null;
   const route = routeForState(state);
   const atHome = !route || !route.view;
   return (
     renderListHead(state) +
-    (atHome ? `<h1 class="view-heading">${escapeHtml(copy.HOME_QUESTION)}</h1>` : "") +
+    (atHome ? `<h1 id="leaderboard-heading" class="view-heading">${escapeHtml(copy.HOME_QUESTION)}</h1>` : "") +
     renderTabs(state.tab, counts, personaVisibleForState(state), notRankedTabCount(state), tabHrefs(state))
   );
 }
@@ -794,14 +794,10 @@ function boardParts(state) {
   const total = state.leaderboard.total;
   const route = routeForState(state);
   const top = Boolean(route && route.top);
-  // A page of the ranking is paged by plain links to its sibling pages; a fastest-reply list has no pager, and its sort
-  // is its path's.
+  // A page of the ranking is paged by plain links to its sibling pages; a fastest-reply list has no pager.
   const pages = rankingPagesLine(state);
   return {
     showPersonaDelta: state.persona !== "balanced",
-    top,
-    sortBar: "",
-    pager: "",
     progressAndError:
       `<div class="refetch-progress" data-refetch-progress="true" hidden></div>` +
       `<div class="error-banner" role="alert" data-leaderboard-error="true" hidden></div>`,
@@ -817,6 +813,7 @@ export function listRowOpts(state) {
   return {
     showPersonaDelta: state.persona !== "balanced",
     top: Boolean(route && route.top),
+    ranked: state.sort === "rank",
     noReplyLabel: noReplyColumnLabel(state.report),
   };
 }
@@ -826,15 +823,7 @@ function tableOpenTag(extraClass = "") {
 }
 
 function shellSection(header, body, attrs = "") {
-  // A list at its own address draws its visible heading in its head (`renderListHead`); the home keeps a hidden one.
-  const ownHeading = header.startsWith(`<div class="list-head"`);
-  return (
-    `<section aria-labelledby="leaderboard-heading"${attrs}>` +
-    (ownHeading ? "" : `<h1 id="leaderboard-heading" class="view-heading sr-only">${escapeHtml(copy.LEADERBOARD_HEADING)}</h1>`) +
-    header +
-    body +
-    `</section>`
-  );
+  return `<section aria-labelledby="leaderboard-heading"${attrs}>${header}${body}</section>`;
 }
 
 export function renderShell(state, viewport = { isMobile: false }) {
@@ -850,16 +839,13 @@ export function renderShell(state, viewport = { isMobile: false }) {
   } else if (leaderboard && listRows(state).length === 0) {
     body = renderEmptyState(counts.gated, counts.unrated, { query: state.query || "", ecosystem: state.ecosystem || "" });
   } else if (leaderboard) {
-    const { showPersonaDelta, sortBar, pager, progressAndError, bottomPager } = boardParts(state);
+    const { showPersonaDelta, progressAndError, bottomPager } = boardParts(state);
     const labels = { noReply: noReplyColumnLabel(state.report) };
     body = viewport.isMobile
-      ? sortBar +
-        pager +
-        progressAndError +
+      ? progressAndError +
         `<div class="leaderboard-cards" data-leaderboard-cards="true"></div>` +
         bottomPager
-      : pager +
-        progressAndError +
+      : progressAndError +
         tableOpenTag() +
         `<thead>${renderColumnHeader(state.sort, showPersonaDelta, labels)}</thead>` +
         `<tbody data-leaderboard-tbody="true"></tbody>` +
@@ -928,15 +914,13 @@ export function renderPrerenderedBoard(state) {
   if (!leaderboard || !Array.isArray(leaderboard.rows) || rows.length === 0) {
     throw new Error("the prerendered board needs a page of rows");
   }
-  const { showPersonaDelta, sortBar, pager, progressAndError, bottomPager } = boardParts(state);
+  const { showPersonaDelta, progressAndError, bottomPager } = boardParts(state);
   const rowOpts = listRowOpts(state);
   const optsAt = (i) => ({ previousRow: i > 0 ? rows[i - 1] : null, ...rowOpts, selected: false });
   const tableSpacer = (name) =>
     `<tr data-key="${name}" aria-hidden="true" ${SPACER_STYLE}><td colspan="${columnCount(showPersonaDelta)}"></td></tr>`;
   const cardSpacer = (name) => `<div data-key="${name}" aria-hidden="true" ${SPACER_STYLE}></div>`;
   const body =
-    sortBar +
-    pager +
     progressAndError +
     tableOpenTag(copy.hasAuditedStars(rows) ? "" : " stars-unaudited") +
     `<thead>${renderColumnHeader(state.sort, showPersonaDelta, { noReply: rowOpts.noReplyLabel })}</thead>` +
@@ -973,13 +957,9 @@ export function adoptPrerenderedBoard(root, state, viewport) {
   if (!board || board.getAttribute("data-prerendered-board") !== requestSignature(state)) return false;
   if (!shellShape(state, viewport).startsWith("table")) return false;
   const kept = board.querySelector(viewport.isMobile ? "[data-leaderboard-cards]" : "[data-leaderboard-tbody]");
-  // A fastest-reply list has no sort bar (its sort is its path's): only a board that should have one must.
-  const hasSortBar = !boardParts(state).top;
-  const dropped = viewport.isMobile
-    ? [board.querySelector(".leaderboard-table")]
-    : [board.querySelector("[data-leaderboard-cards]"), ...(hasSortBar ? [board.querySelector("[data-mobile-sort-bar]")] : [])];
-  if (!kept || dropped.some((el) => !el)) return false;
-  for (const el of dropped) el.remove();
+  const dropped = board.querySelector(viewport.isMobile ? ".leaderboard-table" : "[data-leaderboard-cards]");
+  if (!kept || !dropped) return false;
+  dropped.remove();
   board.removeAttribute("class");
   board.removeAttribute("data-prerendered-board");
   for (const el of Array.from(kept.children)) {

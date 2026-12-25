@@ -1,10 +1,12 @@
-"""The leaderboard's reply measures and the ``first_reply`` sort (`porchlamp/serve/app.py`, `porchlamp/store/queries.py`).
+"""The leaderboard's reply measures, the ``answered`` and ``first_reply`` sorts and the order of a search
+(`porchlamp/serve/app.py`, `porchlamp/store/queries.py`).
 
 Every leaderboard row carries ``first_reply_hours``/``first_reply_n`` and ``no_reply_14d_share``/``no_reply_14d_n``,
 read from the project's own evidence (the ``ttfhr_hours`` and ``gr14_ghost_rate`` rows ``/evidence`` shows): a value
 only when it is measured, its sample either way. ``sort=first_reply`` puts the fastest first and ``-first_reply`` the
-slowest; a project without a measured median comes last in both directions, and ties keep the ranking's order. The
-custom-weight rows (``/reproject``) carry the same values.
+slowest; a project without a measured median comes last in both directions, and ties keep the ranking's order.
+``sort=answered`` does the same with the share answered, highest first. A search puts a project of exactly the typed
+name before every other match, under any sort. The custom-weight rows (``/reproject``) carry the same values.
 """
 from __future__ import annotations
 
@@ -34,6 +36,9 @@ PLANTED = {
     5: (None, None),
     6: ((0.05, 11, True), (0.1, 11, True)),
 }
+#: A name the fixture's tie rows ("tie3-0", "tie2-measured", ...) hold too, given to the lowest ranked project that has
+#: no evidence planted: what a search for a project of a common name looks like.
+SEARCHED = "tie"
 WEIGHTS = {"weight_responsiveness": 0.4, "weight_criticality": 0.2, "weight_governance": 0.2, "weight_rigor": 0.1,
            "weight_accessibility": 0.1}
 
@@ -56,6 +61,8 @@ def _plant(conn: sqlite3.Connection) -> dict[int, tuple[str, str]]:
                 (repo_id, param_id, None if value is None else repr(value), 50.0 if measured else None, int(measured),
                  None if measured else "insufficient_n", n),
             )
+    conn.execute("UPDATE repositories SET name = ? WHERE snapshot_id = ? AND rank = (SELECT MAX(rank) FROM repositories WHERE snapshot_id = ?)",
+                 (SEARCHED, SNAPSHOT_ID, SNAPSHOT_ID))
     conn.commit()
     return by_rank
 
@@ -114,6 +121,47 @@ def test_first_reply_sorts_the_measured_medians_and_puts_the_rest_last(api, sort
     assert [_key(r) for r in unmeasured] == [_key(r) for r in sorted(unmeasured, key=lambda r: position[_key(r)])]
 
 
+@pytest.mark.parametrize("persona", ["balanced", "first_timer"])
+@pytest.mark.parametrize("sort", ["answered", "-answered"])
+def test_answered_sorts_the_measured_shares_and_puts_the_rest_last(api, sort, persona):
+    client, _by_rank = api
+    plain = _rows(client, persona=persona)
+    rows = _rows(client, persona=persona, sort=sort)
+    assert sorted(_key(r) for r in rows) == sorted(_key(r) for r in plain)  # the same rows, reordered
+    measured = [r for r in rows if r["no_reply_14d_share"] is not None]
+    unmeasured = [r for r in rows if r["no_reply_14d_share"] is None]
+    assert measured and unmeasured
+    assert rows == measured + unmeasured, "a project with too few pull requests to measure comes last"
+    position = {_key(r): i for i, r in enumerate(plain)}  # the ranking's own order breaks ties
+    step = 1 if sort == "answered" else -1  # the fewest left unanswered first
+    assert [_key(r) for r in measured] == [
+        _key(r) for r in sorted(measured, key=lambda r: (step * r["no_reply_14d_share"], position[_key(r)]))]
+    assert [_key(r) for r in unmeasured] == [_key(r) for r in sorted(unmeasured, key=lambda r: position[_key(r)])]
+
+
+def test_the_best_answered_first_order_of_the_planted_shares(api):
+    client, by_rank = api
+    planted = [_key(r) for r in _rows(client, sort="answered") if _key(r) in set(by_rank.values())]
+    # 0%, 10%, 25% and 50% unanswered; rank 3 (n = 9, unmeasured) and rank 5 (no evidence) after every measured share
+    assert planted == [by_rank[2], by_rank[6], by_rank[1], by_rank[4], by_rank[3], by_rank[5]]
+
+
+@pytest.mark.parametrize("persona", ["balanced", "first_timer"])
+@pytest.mark.parametrize("sort", [None, "answered", "-first_reply"])
+def test_a_search_puts_the_project_of_exactly_that_name_first(api, sort, persona):
+    client, _by_rank = api
+    params = {"persona": persona, **({"sort": sort} if sort else {})}
+    everyone = _rows(client, **params)
+    matching = [r for r in everyone if SEARCHED in f"{r['owner']}/{r['name']}"]
+    assert len(matching) > 2 and matching[0]["name"] != SEARCHED, "the rule has something to do"
+    owner = next(r["owner"] for r in matching if r["name"] == SEARCHED)
+    for q in (SEARCHED, SEARCHED.upper(), f"{owner}/{SEARCHED}"):
+        rows = _rows(client, q=q, **params)
+        assert rows[0]["name"] == SEARCHED, q
+        rest = [r for r in everyone if q.lower() in f"{r['owner']}/{r['name']}".lower() and r["name"] != SEARCHED]
+        assert [_key(r) for r in rows[1:]] == [_key(r) for r in rest], "the others keep their order"
+
+
 def _key(row: dict) -> tuple[str, str]:
     return row["owner"], row["name"]
 
@@ -135,10 +183,10 @@ def test_the_custom_weight_rows_carry_the_same_reply_measures(api):
     assert any(_key(r) == by_rank[2] for r in shared)
 
 
-def test_a_bad_sort_names_first_reply_after_the_pillars_as_the_export_lists_it(api):
+def test_a_bad_sort_names_the_reply_sorts_after_the_pillars_as_the_export_lists_them(api):
     client, _by_rank = api
     response = client.get("/v1/porchlamp/leaderboard", params={"sort": "stars"})
     assert response.status_code == 422
     detail = response.json()["error"]["detail"]
-    assert detail.index("'p_accessibility'") < detail.index("'first_reply'")
-    assert queries.ALLOWED_SORT_FIELDS[-1] == "first_reply"
+    assert detail.index("'p_accessibility'") < detail.index("'answered'") < detail.index("'first_reply'")
+    assert queries.ALLOWED_SORT_FIELDS[-2:] == ("answered", "first_reply")
