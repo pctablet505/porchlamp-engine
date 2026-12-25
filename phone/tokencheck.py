@@ -7,6 +7,9 @@
 2. ``GET /user/repos?visibility=private&per_page=1``: any private repository in the list means the token can reach
    private code (``too_powerful``). An empty list, with no scope header, is ``accepted``.
 
+An ``accepted`` result also says when the token ends, if GitHub does: it sends the date with its answers in the
+``GitHub-Authentication-Token-Expiration`` header.
+
 No answer, or a network that is not usable right now, is ``unreachable``. The token is only sent to ``API_BASE`` (the
 gate also refuses a credential for any other host), redirects are never followed, and nothing about the value is put
 in the returned text.
@@ -17,6 +20,7 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
+from datetime import datetime
 from typing import Any
 
 from phone import httpgate
@@ -66,8 +70,35 @@ def _result(state: str, **extra: Any) -> dict[str, Any]:
     return {"state": state, "detail": TEXT[state], **extra}
 
 
+def _header(headers: Any, name: str) -> str:
+    if not headers:
+        return ""
+    val = headers.get(name) if hasattr(headers, "get") else None
+    if val is None and hasattr(headers, "items"):
+        target = name.lower()
+        for key, item in headers.items():
+            if str(key).lower() == target:
+                val = item
+                break
+    return str(val or "").strip()
+
+
+def token_end(headers: Any) -> float | None:
+    """When the token stops working: ``2027-01-09 13:44:00 UTC``, or with an offset (``+0530``). None when the header is
+    missing (a token without an end has none) or cannot be read."""
+    text = _header(headers, "github-authentication-token-expiration")
+    if text.upper().endswith(" UTC"):
+        text = text[:-3] + "+0000"
+    try:
+        end = datetime.strptime(text, "%Y-%m-%d %H:%M:%S %z")
+    except ValueError:
+        return None
+    return end.timestamp() if 2000 < end.year < 2100 else None      # else no date the phone could show
+
+
 def check(token: str, *, base: str | None = None, timeout: float = TIMEOUT_S) -> dict[str, Any]:
-    """``{"state": accepted|rejected|too_powerful|unreachable, "detail": text}`` (plus ``calls_left`` when known)."""
+    """``{"state": accepted|rejected|too_powerful|unreachable, "detail": text}``; when accepted also ``calls_left`` and
+    ``ends``, each None when not known."""
     base = base or API_BASE
     if not shape_ok(token):
         return {"state": REJECTED, "detail": "That does not look like a GitHub token."}
@@ -80,6 +111,7 @@ def check(token: str, *, base: str | None = None, timeout: float = TIMEOUT_S) ->
         scopes = (headers.get("x-oauth-scopes") or "").strip()
         if scopes:
             return _result(TOO_POWERFUL)
+        ends = token_end(headers)
         status, headers, body = _get("/user/repos?visibility=private&per_page=1", token, base, timeout)
         if status == 401:
             return _result(REJECTED)
@@ -96,7 +128,9 @@ def check(token: str, *, base: str | None = None, timeout: float = TIMEOUT_S) ->
     if repos:
         return _result(TOO_POWERFUL)
     left = headers.get("x-ratelimit-remaining")
-    return _result(ACCEPTED, calls_left=int(left) if left and left.isdigit() else None)
+    ends_repos = token_end(headers)
+    return _result(ACCEPTED, calls_left=int(left) if left and left.isdigit() else None,
+                   ends=ends_repos if ends_repos is not None else ends)
 
 
 def rate_limit(token: str, *, base: str | None = None, timeout: float = TIMEOUT_S) -> dict[str, Any]:

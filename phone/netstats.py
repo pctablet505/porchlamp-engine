@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = 1
-KEEP_DAYS = 14
+KEEP_DAYS = 60                  # what a run used is told until the next one is done: two weeks, four of rest, two weeks
 NETS = ("wifi", "mobile")
 FLUSH_EVERY_S = 10.0
 MAX_REFUSED_HOSTS = 50  # a hostile repo list must not grow the file without bound
@@ -32,6 +32,16 @@ OTHER = "(other)"
 def day_of(ts: float) -> str:
     """The local calendar day of an epoch time, ``YYYY-MM-DD``."""
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+
+
+def _valid_day(value: object) -> bool:
+    if not isinstance(value, str) or len(value) != 10:
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
 
 
 def _net(net: str) -> str:
@@ -56,22 +66,32 @@ class NetStats:
         self._load()
 
     # ---- persistence ------------------------------------------------------------------------------------------
+    def _init_since_locked(self) -> None:
+        if _valid_day(self._meta.get("since_day")):
+            return
+        self._meta["since_day"] = min(self._days) if self._days else day_of(self._clock())
+        self._dirty = True
+
     def _load(self) -> None:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
+            self._init_since_locked()
             return
         except (OSError, ValueError):
             self._set_aside()
+            self._init_since_locked()
             return
         if not isinstance(data, dict) or not isinstance(data.get("days"), dict):
             self._set_aside()
+            self._init_since_locked()
             return
         for day, entry in data["days"].items():
-            if isinstance(entry, dict) and isinstance(entry.get("hosts"), dict):
-                self._days[str(day)] = entry
+            if _valid_day(day) and isinstance(entry, dict) and isinstance(entry.get("hosts"), dict):
+                self._days[day] = entry
         meta = data.get("meta")
         self._meta = meta if isinstance(meta, dict) else {}
+        self._init_since_locked()
 
     def _set_aside(self) -> None:
         """An unreadable counter file is renamed, never deleted, and the counters start again."""
@@ -83,6 +103,9 @@ class NetStats:
         cutoff = day_of(self._clock() - KEEP_DAYS * 86400)
         for day in [d for d in self._days if d < cutoff]:
             del self._days[day]
+        since = self._meta.get("since_day")
+        if not _valid_day(since) or since < cutoff:
+            self._meta["since_day"] = cutoff
 
     def flush(self, force: bool = True) -> None:
         """Write the counters when they changed (``force=False``: at most every ``FLUSH_EVERY_S``)."""
@@ -177,6 +200,22 @@ class NetStats:
             day = (today - timedelta(days=back)).strftime("%Y-%m-%d")
             out.append({"day": day, **self.bytes_for_day(day)})
         return out
+
+    def bytes_between(self, start: float, end: float) -> dict[str, int] | None:
+        """The bytes of the days from ``start`` to ``end``; None when the counters do not reach back to the first one."""
+        if end < start:
+            return None
+        first, last = day_of(start), day_of(end)
+        with self._lock:
+            cutoff = day_of(self._clock() - KEEP_DAYS * 86400)
+            since = self._meta.get("since_day")
+            candidates = [d for d in (since if _valid_day(since) else None,
+                                      min(self._days) if self._days else None) if d is not None]
+            floor = max(cutoff, min(candidates)) if candidates else cutoff
+            if first < floor:
+                return None
+            days = [entry.get("hosts", {}) for day, entry in self._days.items() if first <= day <= last]
+            return {net: sum(self._total(h, net) for hosts in days for h in hosts.values()) for net in NETS}
 
     def errors_today(self) -> int:
         with self._lock:

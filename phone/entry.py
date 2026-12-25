@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import threading
@@ -119,7 +120,8 @@ class Engine:
         self._upload_token: str | None = None
         self.upload_token_state = "untested"
         self.upload_token_tested_at: float | None = None
-        self._last_test: tuple[str, str, float] | None = None   # (digest, state, time): never the value
+        self._last_test: tuple[str, str, float, float | None] | None = None   # (digest, state, time, end): never the value
+        self.token_ends: float | None = None
         self._last_upload_test: tuple[str, str, str, float] | None = None  # (digest, repo, state, time)
         self.uploading = False
         self.last_upload_at: float | None = None
@@ -163,6 +165,25 @@ class Engine:
     def _saved_share(self) -> float | None:
         value = self.stats.meta_get("share_until")
         return float(value) if isinstance(value, (int, float)) and value > self.clock() else None
+
+    def _set_token_end(self, ends: float | None, digest: str | None = None) -> None:
+        """When the token in use stops working, bound to its SHA-256 digest (never the raw token)."""
+        valid = isinstance(ends, (int, float)) and not isinstance(ends, bool) and math.isfinite(ends)
+        value = float(ends) if valid else None
+        bound = digest if (value is not None and isinstance(digest, str) and digest) else None
+        self.token_ends = value if bound is not None else None
+        self.stats.meta_set("token_ends", self.token_ends)
+        self.stats.meta_set("token_ends_digest", bound)
+
+    def _saved_token_end(self, digest: str) -> float | None:
+        """Saved expiration for ``digest``, or None if missing, unreadable, or bound to a different token."""
+        saved_digest = self.stats.meta_get("token_ends_digest")
+        saved_ends = self.stats.meta_get("token_ends")
+        if (isinstance(saved_digest, str) and saved_digest == digest
+                and isinstance(saved_ends, (int, float)) and not isinstance(saved_ends, bool)
+                and math.isfinite(saved_ends)):
+            return float(saved_ends)
+        return None
 
     def needs_token(self) -> bool:
         return any(layer != "LK" for layer in self.settings.value("layers"))
@@ -257,10 +278,20 @@ class Engine:
                     os.environ.pop(name, None)
                 if gh is None:
                     self.controls.set_token(False)
+                    self._set_token_end(None)
                 else:
+                    digest = _digest(gh)
                     last = self._last_test
-                    known = last is not None and last[0] == _digest(gh)
+                    known = last is not None and last[0] == digest
                     self.controls.set_token(True, last[1] if known else "untested", last[2] if known else None)
+                    if known:
+                        self._set_token_end(last[3] if last[1] == "accepted" else None, digest)
+                    else:
+                        saved = self._saved_token_end(digest)
+                        if saved is not None:
+                            self.token_ends = saved
+                        else:
+                            self._set_token_end(None)
                     if known and last[1] == "accepted":
                         os.environ["GH_TOKEN"] = gh
                     self.event("info", "GitHub token set" if known else "GitHub token set, not tested yet", "", "network")
@@ -302,13 +333,16 @@ class Engine:
         now = self.clock()
         blocked = bool(result.pop("blocked", False))
         result.pop("calls_left", None)
+        ends = result.pop("ends", None)
         if state != "unreachable":
-            self._last_test = (_digest(token), state, now)
+            digest = _digest(token)
+            self._last_test = (digest, state, now, ends)
             level = {"accepted": "ok", "rejected": "err", "too_powerful": "err"}[state]
             self.event(level, f"Token tested: {state.replace('_', ' ')}", "", "network")
             with self._life:
-                if self._gh_token is not None and _digest(self._gh_token) == _digest(token):
+                if self._gh_token is not None and _digest(self._gh_token) == digest:
                     self.controls.set_token(True, state, now)
+                    self._set_token_end(ends if state == "accepted" else None, digest)
                     if state == "accepted":
                         os.environ["GH_TOKEN"] = token
                     else:
@@ -472,6 +506,11 @@ class Engine:
             return
         self.controls.set_user_pause(True)
 
+    def mark_copied(self) -> None:
+        """The owner says the finished data is on the computer: the finished notice ends."""
+        status_mod.write_copied(self.home, self.clock())
+        self.event("ok", "You marked the data as copied")
+
     def resume(self) -> None:
         self.stuck = False
         self._work_since = None
@@ -531,6 +570,9 @@ class Engine:
             self.controls.cycle_boundary()
             days = self.settings.value("interval_days")
             self.event("info", "Started a new cycle", f"{days} days after the last one finished.")
+            held = self.controls.evaluate()
+            if held is not None and held.code != "user":
+                self._say_reason(None, held)       # held from the start: not told while it was idle
         elif name == "step_start":
             self.event("ok", f"Started step {where}: {status_mod.STEP_PHRASE.get(layer, str(layer))}")
         elif name == "step_done":
@@ -714,6 +756,11 @@ class Engine:
                    "network")
 
     def _reason_changed(self, old: Reason | None, new: Reason | None) -> None:
+        if (self.stopped or self.runstate.mode == "idle") and "user" not in {r.code for r in (old, new) if r}:
+            return      # nothing is running, so a low battery or a lost network paused nothing
+        self._say_reason(old, new)
+
+    def _say_reason(self, old: Reason | None, new: Reason | None) -> None:
         if (old and old.code == "starting") or (new and new.code == "starting"):
             return
         s = self.settings.get()
@@ -1022,11 +1069,12 @@ class Engine:
             markers.rename(prev_dir)
             markers.mkdir(parents=True, exist_ok=True)
             moved_any = True
-        uploaded_state = self.home / "state" / "uploaded.json"
-        if uploaded_state.is_file():
-            prev_dir.mkdir(parents=True, exist_ok=True)
-            uploaded_state.rename(prev_dir / "uploaded.json")
-            moved_any = True
+        for name in ("uploaded.json", status_mod.COPIED_FILE):
+            state_file = self.home / "state" / name
+            if state_file.is_file():
+                prev_dir.mkdir(parents=True, exist_ok=True)
+                state_file.rename(prev_dir / name)
+                moved_any = True
         self.last_upload_at = None
         self.last_upload_tag = None
         self.last_upload_error = None
@@ -1048,6 +1096,7 @@ class Engine:
             for name in ("GH_TOKEN", *TOKEN_ENV):
                 os.environ.pop(name, None)
             self.controls.set_token(False)
+            self._set_token_end(None)
         self.lan.set_token(None)
         self.gate.kick()
 
@@ -1115,6 +1164,11 @@ def pause() -> None:
 def resume() -> None:
     if _ENGINE is not None:
         _ENGINE.resume()
+
+
+def mark_copied() -> None:
+    if _ENGINE is not None:
+        _ENGINE.mark_copied()
 
 
 def status() -> str:
