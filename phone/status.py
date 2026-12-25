@@ -1,7 +1,7 @@
 """The snapshot ``status()`` returns, and every sentence the app shows. Standard library only.
 
-The words answer the owner, not the machine: ``headline`` and ``detail`` say what he must do, or that there is nothing to
-do, and ``answers`` say whether it is running, done and safe. What only he can do is an alert of level ``attention``: the
+The words answer the owner, not the machine: ``headline`` and ``detail`` say what they must do, or that there is nothing to
+do, and ``answers`` say whether it is running, done and safe. What only they can do is an alert of level ``attention``: the
 app sends it as a message, and the first one is the top line. A hold that ends by itself (battery, heat, network, GitHub's
 limits) is neither; it is told under "Is it running?". ``state`` and ``reason`` are the machine's own view, by which the
 app keeps the phone awake.
@@ -755,7 +755,7 @@ def _about_text(days: int) -> str:
 def _state(e: Any, reason: Any, rate: tuple[str, float] | None, layer: str | None, run: Run
            ) -> tuple[str, str | None, str, str, str]:
     """``(state, reason code, headline, detail, reason text)`` for the moment. The headline and the detail are those of a
-    moment that asks nothing of the owner; what he must do takes their place."""
+    moment that asks nothing of the owner; what the owner must do takes their place."""
     rs = e.runstate
     starting = ("Starting up", "Getting ready. This takes a few seconds.")
     messages = ("You get a message when its data is ready, or if it gets stuck."
