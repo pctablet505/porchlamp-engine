@@ -257,7 +257,7 @@ return { boxLeft: box.left, boxRight: box.right, boxTop: box.top, boxBottom: box
 )
 
 
-_TABLET_NAV = (
+_NAV = (
     _READY
     + """
 const nav = await until(() => doc.querySelector('.primary-tabs'), 8000);
@@ -306,7 +306,9 @@ def measured(tmp_path_factory):
         {"name": "desktop-1024-ranked", "path": "./", "width": 1024, "height": 800, "script": _TABLET_RANKED},
         {"name": "desktop-1024-lens", "path": "./?persona=first_timer", "width": 1024, "height": 800, "script": _TABLET_RANKED},
         {"name": "desktop-1280-lens", "path": "./?persona=first_timer", "width": 1280, "height": 800, "script": _TABLET_RANKED},
-        {"name": "tablet-nav", "path": "./", **TABLET, "script": _TABLET_NAV},
+        {"name": "tablet-nav", "path": "./", **TABLET, "script": _NAV},
+        # 412 px less this browser's scrollbar: about the 390 px of a common phone, which has none
+        {"name": "phone-nav", "path": "./", "width": 412, "height": 844, "script": _NAV},
         {"name": "tabs-after-search", "path": "./", **PHONE, "script": _TABS_AFTER_SEARCH % first["name"]},
         {"name": "desktop-sticky-nav", "path": "./", **DESKTOP, "script": _DESKTOP_STICKY_NAV},
         {"name": "retired-matrix", "path": f"./matrix/?q={first['name']}", **PHONE, "script": _RETIRED},
@@ -412,8 +414,9 @@ def test_the_ranked_table_never_scrolls_the_page_sideways_on_a_laptop(measured):
         assert got["overlaps"] == [], got
 
 
-def test_tablet_768px_nav_shows_every_entry_without_scrolling(measured):
-    row = measured["tablet-nav"]
+@pytest.mark.parametrize("case", ["tablet-nav", "phone-nav"])
+def test_the_nav_shows_every_entry_without_scrolling(measured, case):
+    row = measured[case]
     assert row["tabs"] >= 4
     assert row["scrollWidth"] <= row["clientWidth"], row
 
