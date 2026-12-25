@@ -603,7 +603,7 @@ def _answers(e: Any, now: float, state: str, layer: str | None, idx: int, n_step
     safe = f"Yes. It only reads public pages and {uploads}."
     since, until = (run.opened, now) if going else (run.start, run.end)
     used = None if since is None else e.stats.bytes_between(since, until)
-    if used is not None:
+    if used is not None and sum(used.values()) >= 1e6:
         mobile = f"{size_text(used['mobile'])} of" if used["mobile"] >= 1e6 else "no"
         safe += (f" {'So far this run has' if going else 'The last run'} used {size_text(used['wifi'])} of Wi-Fi "
                  f"and {mobile} mobile data.")

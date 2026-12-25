@@ -110,6 +110,12 @@ def test_the_answers_while_it_collects(tmp_path):
         "So far this run has used 12\u00a0GB of Wi-Fi and 410\u00a0MB of mobile data."]
 
 
+def test_a_run_that_has_used_nothing_yet_says_nothing_about_it(tmp_path):
+    r = settled(tmp_path, 0.01)
+    r.eng.stats.add("api.github.com", "wifi", calls=1, recv=900)
+    assert answers(r)[2] == "Yes. It only reads public pages and uploads nothing."
+
+
 HOLDS = [
     ({"battery_pct": 19, "charging": False}, "the battery is at 19%. It carries on by itself at 25%."),
     ({"temp_c": 41.0}, "the phone is too warm (41\u00a0\u00b0C). It carries on by itself below 37\u00a0\u00b0C."),
