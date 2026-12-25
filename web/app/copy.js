@@ -1224,7 +1224,7 @@ export const LENS_PHRASES = Object.freeze({
 export const NUMBER_WORDS = Object.freeze(["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"]);
 export const LIST_RANKINGS_HEADING = "The Porchlamp ranking, projects {first} to {last}";
 export const LIST_INTRO_RANKINGS =
-  "Open-source projects ranked {first} to {last} of {total} by what happens to a stranger's pull request, each with its median first reply.";
+  "Open-source projects ranked {first} to {last} of {total} by what happens to a stranger's pull request, each with the share it answers.";
 export const LIST_INTRO_ECOSYSTEM = "Porchlamp ranks {total} {ecosystem} open source projects to contribute to, by what happens to a stranger's pull request, not by stars.";
 export const LIST_INTRO_ECOSYSTEM_REPORT =
   "Among the {judged} judged {ecosystem} projects, {eco_share}% left most outside pull requests with no human reply, review, merge or close within {deadline_days} days or since, against {share}% across all {ecosystems_word} ecosystems.";

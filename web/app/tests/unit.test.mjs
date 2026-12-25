@@ -4677,7 +4677,7 @@ test("lists: each list's heading and intro, with every number a hook, and its de
   const cases = [
     ["/rankings/2/", { total: 4402, page: 2, page_size: 100 },
       "The Porchlamp ranking, projects 101 to 200",
-      "Open-source projects ranked 101 to 200 of 4,402 by what happens to a stranger's pull request, each with its median first reply.",
+      "Open-source projects ranked 101 to 200 of 4,402 by what happens to a stranger's pull request, each with the share it answers.",
       { "list.first": "101", "list.last": "200", "list.total": "4,402" }, null],
     ["/rust/", { total: 474 },
       "Rust open source projects to contribute to",
@@ -4870,7 +4870,7 @@ test("lists: the prerender draws a page of the ranking and a preset from its add
   const frame = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "404.html"), "utf8");
   for (const [address, board, title, description, rowCount] of [
     ["/rankings/3/", { total: 4402, page: 3, page_size: 100 }, "Open-source projects ranked 201 to 300 of 4,402 | Porchlamp",
-      "Open-source projects ranked 201 to 300 of 4,402 by what happens to a stranger's pull request, each with its median first reply.", 50],
+      "Open-source projects ranked 201 to 300 of 4,402 by what happens to a stranger's pull request, each with the share it answers.", 50],
     ["/python/", { total: 696 }, "Python open source projects to contribute to | Porchlamp",
       "Porchlamp ranks 696 Python open source projects to contribute to, by what happens to a stranger's pull request, not by stars.", 50],
   ]) {
