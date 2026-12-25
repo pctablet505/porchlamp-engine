@@ -4252,6 +4252,15 @@ test("lists: a language's list seen through a lens names the lens, because the c
   assert.match(seen({}), /^Porchlamp ranks 185 Python open source projects to contribute to/);
 });
 
+test("lists: no row or card speaks of a score, not even its tooltip, because the list shows none", () => {
+  for (const address of ["/", "/python/", "/career/"]) {
+    const board = renderPrerenderedBoard(atAddress(address, { leaderboard: listBoard(LIST_ROWS), methodology: METHODOLOGY_DOC }));
+    const items = board.match(/<(tr|div) data-owner=[^]*?<\/\1>/g) || [];
+    assert.ok(items.length >= 2 * LIST_ROWS.length, `${address}: ${items.length} rows and cards read`);
+    assert.deepEqual(items.filter((item) => /score/i.test(item)), [], address);
+  }
+});
+
 test("cards: a list's cards grow with the reader's text, and the space kept for the rest of the list grows with them", () => {
   const drawn = (height) => ({ querySelector: (sel) => (sel === ".leaderboard-card" && height ? { getBoundingClientRect: () => ({ height }) } : null) });
   assert.equal(cardPitch(drawn(0)), CARD_HEIGHT_PX, "nothing drawn yet");

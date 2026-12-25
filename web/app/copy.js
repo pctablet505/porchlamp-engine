@@ -391,7 +391,7 @@ export function blackHolePrResponseText(answeredWithin14d, responseKind, touched
 
 
 
-export const ROW_OPEN_HINT = "Press Enter to view why this score";
+export const ROW_OPEN_HINT = "Press Enter to open this project";
 
 // Pagination copy: a page-size dropdown (20/50/100/500/1000) plus
 // first/previous/next/last controls and a "Page i of N (M rows)"
