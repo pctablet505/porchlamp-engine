@@ -256,11 +256,6 @@ function headBlock(rec, mode, opts, ranked) {
   const key = `${d.owner}/${d.name}`;
   const tag = headings(mode).title;
   const github = `<a class="btn btn-secondary drawer-github-link" href="${e(copy.drawerGithubUrl(d.owner, d.name))}" target="_blank" rel="noopener noreferrer">${e(copy.DRAWER_GITHUB_LABEL)}</a>`;
-  // The page's Compare is a link that works before any script runs; the panel's is the app's button.
-  const compare =
-    mode === "page"
-      ? `<a class="btn btn-secondary drawer-compare-btn" href="${e(copy.PROJECT_COMPARE_HREF + encodeURIComponent(key))}" rel="nofollow">${e(copy.DRAWER_COMPARE_LABEL)}</a>`
-      : `<button type="button" class="btn btn-secondary drawer-compare-btn" data-drawer-compare="${e(key)}">${e(copy.DRAWER_COMPARE_LABEL)}</button>`;
   const close = mode === "panel" ? `<button type="button" class="icon-button" data-drawer-close="true">${e(copy.DRAWER_CLOSE_LABEL)}</button>` : "";
   const pageLink =
     mode === "panel" && opts.pageHref
@@ -275,12 +270,22 @@ function headBlock(rec, mode, opts, ranked) {
       ? `<p class="project-lede">${fill(ranked ? copy.PROJECT_LEDE : copy.PROJECT_LEDE_NOT_RANKED, { date: hook("detail.snapshot_date", longDate(d.snapshot_id)) })}</p>`
       : "";
   const answer = rec.answer ? `<p class="project-answer" id="answer" data-v="answer">${e(rec.answer.join(" "))}</p>` : "";
-  const reply = rec.answer ? (rec.evidence || []).find((row) => row.param_id === "ttfhr_hours") : null;
-  // The number people can quote: a ranked project's measured first reply, first on its page.
-  const number = measuredRow(reply)
+  const byParam = (id) => (rec.evidence || []).find((row) => row.param_id === id);
+  const reply = byParam("ttfhr_hours");
+  const fresh = byParam("mr_first_rate");
+  const bh = d.black_hole_evidence;
+  const ghost = byParam("gr14_ghost_rate") || (bh ? { value: bh.unanswered_share, n: bh.population_n } : null);
+  // The number people can quote: the share of outside pull requests answered within 14 days, first on every page.
+  const number = measuredRow(ghost)
     ? `<div class="project-number" id="first-reply"><p class="project-number-label">${e(copy.PROJECT_NUMBER_LABEL)}</p>` +
-      `<p class="project-number-value">${hook("number.reply_time", replyTimeShort(reply.value))}</p>` +
-      `<p class="project-number-text">${fill(copy.PROJECT_NUMBER_TEXT, { count: hook("number.count", fmtInt(reply.n)) })}</p></div>`
+      `<p class="project-number-value">${hook("number.answered", percentWhole(1 - ghost.value))}</p>` +
+      `<p class="project-number-text">${fill(copy.PROJECT_NUMBER_TEXT, { count: hook("number.count", fmtInt(ghost.n)) })}` +
+      (measuredRow(reply) ? ` ${fill(copy.PROJECT_NUMBER_WAIT, { time: hook("number.reply_time", replyTimeShort(reply.value)) })}` : "") +
+      `</p>` +
+      (measuredRow(fresh) && fresh.n >= 10
+        ? `<p class="project-number-text">${fill(copy.PROJECT_NUMBER_NEWCOMERS, { merged: hook("number.newcomers_merged", fmtInt(Math.round(fresh.value * fresh.n))), count: hook("number.newcomers", fmtInt(fresh.n)) })}</p>`
+        : "") +
+      `</div>`
     : "";
   return (
     crumb +
@@ -290,7 +295,7 @@ function headBlock(rec, mode, opts, ranked) {
     `<${tag} id="${mode === "page" ? "project-title" : "drawer-title"}" class="project-title"><span class="repo-owner">${e(d.owner)}/</span>${e(d.name)}</${tag}>` +
     `<p class="project-meta">${ecosystemChip(d.ecosystem)}${pageLink}</p>` +
     `</div>` +
-    `<div class="drawer-actions">${github}${compare}${close}</div>` +
+    `<div class="drawer-actions">${github}${close}</div>` +
     `</div>` +
     number +
     (lede || answer ? `<div class="project-intro">${lede}${answer}</div>` : "")
@@ -836,8 +841,7 @@ export function renderProject(rec, opts = {}) {
   const kind = opts.kind || kindOf(rec.detail);
   const ranked = kind === "rated";
   const badge = !ranked && opts.badgeHtml ? `<section class="project-card">${opts.badgeHtml}</section>` : "";
-  const body =
-    headBlock(rec, mode, opts, ranked) +
+  const more =
     (ranked
       ? `<div class="project-card key-facts-card">${keyFactsBlock(rec)}</div>` + compositeBlock(rec, mode, opts) + deltaBlock(rec, mode)
       : bannerBlock(rec, kind, opts) + badge) +
@@ -848,5 +852,6 @@ export function renderProject(rec, opts = {}) {
     starterIssuesBlock(rec, mode) +
     (ranked ? playbookBlock(rec, mode) : "") +
     similarBlock(rec, mode);
-  return `<div class="project-view is-${mode}">${body}</div>`;
+  const rest = mode === "page" ? `<details class="project-more"><summary>${e(copy.PROJECT_MORE)}</summary>${more}</details>` : more;
+  return `<div class="project-view is-${mode}">${headBlock(rec, mode, opts, ranked)}${rest}</div>`;
 }

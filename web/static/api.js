@@ -180,6 +180,10 @@ export function fetchLeaderboard(params = {}) {
       const row = board.rows[order ? order[i] : i];
       if (keep(row)) matching.push(row);
     }
+    // A project whose own name is what was typed comes first; the rest keep their order.
+    const typed = present(params.q) ? sqlLower(String(params.q)) : null;
+    const exact = (row) => (typed !== null && (sqlLower(row.name) === typed || sqlLower(`${row.owner}/${row.name}`) === typed) ? 0 : 1);
+    if (typed !== null) matching.sort((x, y) => exact(x) - exact(y));
     const offset = (page - 1) * pageSize;
     return {
       rows: matching.slice(offset, offset + pageSize),

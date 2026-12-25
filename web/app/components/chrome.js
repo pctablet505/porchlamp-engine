@@ -21,9 +21,6 @@ import { PERSONA_PRESET_WEIGHTS, hrefFor } from "../state.js";
 export const NAV = Object.freeze(
   [
     { id: "ranked", label: () => copy.PRIMARY_NAV_LEADERBOARD },
-    { id: "matrix", label: () => copy.PRIMARY_NAV_MATRIX },
-    { id: "compare", label: () => copy.PRIMARY_NAV_COMPARE },
-    { id: "configure", label: () => copy.PRIMARY_NAV_CONFIGURE },
     { id: "methodology", label: () => copy.PRIMARY_NAV_METHODOLOGY },
     { id: "first-pull-requests", label: () => copy.FOOTER_REPORT_LABEL },
     { id: "lookup", label: () => copy.PRIMARY_NAV_LOOKUP },
@@ -60,7 +57,7 @@ export function renderNav(current, state = null) {
 //: where the view filters by it, and the search everywhere but Compare, whose own search box adds a repository.
 export function headerControlsFor(view) {
   return {
-    persona: view === "ranked" || view === "notranked" || view === "compare",
+    persona: false,
     ecosystem: view === "ranked" || view === "notranked" || view === "matrix" || view === "configure",
     search: view !== "compare",
   };

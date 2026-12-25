@@ -65,18 +65,9 @@ export function sortColumnLabel(sortField) {
 export const ROW_HEIGHT_PX = 40;
 
 const COLUMNS = [
-  { key: "rank", label: copy.COLUMN_RANK, sortable: true },
   { key: "repository", label: copy.COLUMN_REPOSITORY, sortable: false },
-  { key: "porchlamp", label: copy.COLUMN_PORCHLAMP, sortable: true },
-  { key: "coverage", label: copy.COLUMN_COVERAGE, sortable: true },
-  { key: "tier", label: copy.COLUMN_TIER, sortable: true },
+  { key: "answered", label: copy.PROJECT_NUMBER_LABEL, sortable: false },
   { key: "first_reply", label: copy.COLUMN_FIRST_REPLY, sortable: false },
-  { key: "no_reply_14d", label: copy.paramName("gr14_ghost_rate"), sortable: false },
-  { key: "quadrant", label: copy.COLUMN_QUADRANT, sortable: false },
-  { key: "pillars", label: copy.COLUMN_PILLARS, sortable: false },
-  { key: "delta", label: copy.COLUMN_DELTA, sortable: false, personaOnly: true },
-  { key: "suspicion", label: copy.COLUMN_SUSPICION, sortable: false },
-  { key: "stars", label: copy.COLUMN_STARS, sortable: false, vanity: true },
 ];
 
 export function rowKey(row) {
@@ -251,6 +242,11 @@ export function noReplyHtml(row) {
   return typeof row.no_reply_14d_share === "number" ? escapeHtml(percentWhole(row.no_reply_14d_share)) : copy.MISSING_VALUE;
 }
 
+/** The share of outside pull requests answered within the deadline, or the dash when it is not measured. */
+export function answeredHtml(row) {
+  return row.no_reply_14d_share == null ? copy.MISSING_VALUE : `<b>${Math.round(100 * (1 - row.no_reply_14d_share))}%</b>`;
+}
+
 /**
  * The single source of truth for a row's per-cell HTML, in column order
  * (respecting `showPersonaDelta`). Both `createRowElement` (new nodes) and
@@ -265,26 +261,10 @@ export function rowCells(row, opts) {
     : "";
 
   const cells = [
-    { key: "rank", html: `${row.rank}${tieMark}`, numeric: true },
-    {
-      key: "repository",
-      html: repoLineHtml(row, showPersonaDelta),
-    },
-    { key: "porchlamp", html: row.porchlamp != null ? row.porchlamp.toFixed(2) : copy.MISSING_VALUE, numeric: true },
-    { key: "coverage", html: renderCoverageBadge(row.coverage) },
-    { key: "tier", html: renderTierCell(row.tier, row.tier_ceiling) },
+    { key: "repository", html: repoLineHtml(row, showPersonaDelta) },
+    { key: "answered", html: answeredHtml(row), numeric: true },
     { key: "first_reply", html: firstReplyHtml(row, top), numeric: true },
-    { key: "no_reply_14d", html: noReplyHtml(row), numeric: true },
-    { key: "quadrant", html: renderQuadrant(row.quadrant) },
-    { key: "pillars", html: pillarBarsHtml(row) },
   ];
-  if (showPersonaDelta) cells.push({ key: "delta", html: deltaHtml(row), numeric: true });
-  cells.push({ key: "suspicion", html: renderSuspicionIcon(row.suspicion) });
-  cells.push({
-    key: "stars",
-    html: row.stars_audited == null ? copy.MISSING_VALUE : groupThousands(row.stars_audited),
-    numeric: true,
-  });
   return { cells, tied };
 }
 
@@ -422,7 +402,7 @@ export function computeVisibleRange(scrollTop, viewportHeight, totalRows, buffer
 }
 
 /** Estimated card height for the < 768px windowed card list (06 §5). */
-export const CARD_HEIGHT_PX = 192;
+export const CARD_HEIGHT_PX = 80;
 
 // --- The < 768px card list (06 §5). `renderCard`/`renderCardList` are the
 // pure string form (used by tests and any non-windowed caller);
@@ -437,17 +417,10 @@ function cardInnerHtml(row, opts) {
     ? `<span class="tie-mark" title="${escapeHtml(copy.tieTooltip(decidingTieLevel(row, previousRow)))}">${copy.TIE_MARK}</span>`
     : "";
   const html =
-    `<div class="leaderboard-card-header">` +
-    `<span class="cell-numeric">#${row.rank}${tieMark}</span>` +
-    `<span>${renderCoverageBadge(row.coverage)}</span>` +
-    `</div>` +
     `<div>${repoLineHtml(row, showPersonaDelta)}</div>` +
-    `<div class="cell-numeric">${copy.COLUMN_PORCHLAMP} ${row.porchlamp != null ? row.porchlamp.toFixed(2) : copy.MISSING_VALUE} · ${renderTierCell(row.tier, row.tier_ceiling)}</div>` +
-    `<div class="leaderboard-card-replies">${escapeHtml(copy.COLUMN_FIRST_REPLY)} ` +
-    `<span data-card-field="first_reply">${firstReplyHtml(row, top)}</span> · ` +
-    `${escapeHtml(noReplyLabel || copy.paramName("gr14_ghost_rate"))} <span data-card-field="no_reply_14d">${noReplyHtml(row)}</span></div>` +
-    `<div class="leaderboard-card-line-4">${renderQuadrant(row.quadrant)} ${pillarBarsHtml(row)}${showPersonaDelta ? ` ${deltaHtml(row)}` : ""}</div>` +
-    (row.suspicion && row.suspicion.length ? `<div>${renderSuspicionIcon(row.suspicion)}</div>` : "");
+    `<div class="leaderboard-card-replies">` +
+    `${answeredHtml(row)} ${escapeHtml(copy.CARD_ANSWERED)}` +
+    `</div>`;
   return { html, tied };
 }
 

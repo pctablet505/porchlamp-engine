@@ -85,6 +85,7 @@ import {
   reasonListDescription,
   notRankedBoardKey,
   adoptNotRankedBoard,
+  syncFoundUnranked,
 } from "./views/notranked.js";
 import { renderDrawer, classifyKindForLens } from "./views/drawer.js";
 import { parseRepoSlug, runLiveCheck } from "./livecheck.js";
@@ -744,6 +745,7 @@ export function boot(win = window, doc = document) {
       forgetOtherShapes("ranked");
     }
     if (shape.startsWith("table")) patchLeaderboardBody(state);
+    syncFoundUnranked(main, state, doc);
     syncFindingsLine(main, state.report);
     drawnListHead = syncListHead(main, state, drawnListHead);
   }

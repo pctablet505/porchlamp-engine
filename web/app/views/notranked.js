@@ -18,7 +18,7 @@
 import * as copy from "../copy.js";
 import { fill, hook } from "../components/fill.js";
 import { groupThousands } from "../components/table.js";
-import { routePath, routeTitle, routesOfView } from "../routes.js";
+import { projectPath, routePath, routeTitle, routesOfView } from "../routes.js";
 import { TITLE_SITE_SUFFIX, filterNotRankedRows, notRankedReasonRows, notRankedTabCount, reasonListPage } from "../state.js";
 import {
   renderPager,
@@ -430,4 +430,27 @@ export function adoptNotRankedBoard(root, state, doc) {
   probe.innerHTML = html;
   if (probe.innerHTML !== board.outerHTML) root.innerHTML = html;
   return true;
+}
+
+/** On a search in the ranked list: the not-ranked projects it matches, the exact name first, each with its reason. The
+ *  rows are the ones the Not ranked tab counts, so nothing more is loaded. */
+export function syncFoundUnranked(root, state, doc) {
+  const q = (state.query || "").trim().toLowerCase();
+  const exact = (row) => (row.name.toLowerCase() === q || `${row.owner}/${row.name}`.toLowerCase() === q ? 0 : 1);
+  const found = q ? flattenGroups(state.notRanked, { ecosystem: state.ecosystem, query: q }).map((x) => x.row).sort((a, b) => exact(a) - exact(b)) : [];
+  const html = found.slice(0, 5).map((row) => {
+    const said = row.counted ? `<b>${Math.round(100 * (1 - row.unanswered / row.counted))}%</b> ${copy.CARD_ANSWERED}` : escapeHtml(reasonRowText(row, state.report).split(": ").slice(1).join(": "));
+    return `<div class="leaderboard-card"><div><a href="${escapeHtml(projectPath(row.owner, row.name))}"><span class="repo-owner">${escapeHtml(row.owner)}/</span><span class="repo-name">${escapeHtml(row.name)}</span></a></div><div class="leaderboard-card-replies">${said}</div></div>`;
+  }).join("");
+  let box = root.querySelector("[data-found-unranked]");
+  if (!box && html) {
+    box = doc.createElement("div");
+    box.setAttribute("data-found-unranked", "true");
+  }
+  // Above the ranking only when one of them is the very project that was typed and no ranked one is; below it otherwise.
+  const list = root.querySelector(".leaderboard-cards, .leaderboard-table");
+  const top = ((state.leaderboard && state.leaderboard.rows) || [])[0];
+  const before = list && (!found.length || exact(found[0]) || (top && !exact(top))) ? list : root.querySelector(".tabs");
+  if (box && before && before.nextElementSibling !== box) before.after(box);
+  if (box && box.innerHTML !== html) box.innerHTML = html;
 }

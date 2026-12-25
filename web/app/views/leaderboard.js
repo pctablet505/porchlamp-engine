@@ -784,11 +784,8 @@ function shellHeader(state) {
   const atHome = !route || !route.view;
   return (
     renderListHead(state) +
-    renderOnboardingBanner() +
-    renderFindingsLine(state.report) +
-    (atHome ? renderBrowseLinks(counts ? counts.rated : null) : "") +
-    renderTabs(state.tab, counts, personaVisibleForState(state), notRankedTabCount(state), tabHrefs(state)) +
-    renderCountsStrip(counts, personaDeltaForState(state))
+    (atHome ? `<h1 class="view-heading">${escapeHtml(copy.HOME_QUESTION)}</h1>` : "") +
+    renderTabs(state.tab, counts, personaVisibleForState(state), notRankedTabCount(state), tabHrefs(state))
   );
 }
 
@@ -803,12 +800,14 @@ function boardParts(state) {
   return {
     showPersonaDelta: state.persona !== "balanced",
     top,
-    sortBar: top ? "" : renderMobileSortBar(state.sort),
-    pager: top ? "" : pages || renderPager(state.page, state.pageSize, total, "pager"),
+    sortBar: "",
+    pager: "",
     progressAndError:
       `<div class="refetch-progress" data-refetch-progress="true" hidden></div>` +
       `<div class="error-banner" role="alert" data-leaderboard-error="true" hidden></div>`,
-    bottomPager: top ? "" : pages || renderPager(state.page, state.pageSize, total, "pager", { bottom: true }),
+    bottomPager:
+      (top ? "" : pages || renderPager(state.page, state.pageSize, total, "pager", { bottom: true })) +
+      (!route || !route.view ? renderBrowseLinks(state.leaderboard.counts.rated) : ""),
   };
 }
 

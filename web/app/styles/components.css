@@ -840,7 +840,7 @@ input.control::placeholder {
 }
 
 .leaderboard-card {
-  height: 180px;
+  height: 68px;
   box-sizing: border-box;
   overflow: hidden;
   margin-bottom: 12px; /* 180 + 12 = components/table.js CARD_HEIGHT_PX (192), the list's windowing pitch */
@@ -883,7 +883,7 @@ input.control::placeholder {
 
 .leaderboard-card-replies {
   margin-top: var(--space-2xs);
-  font-size: var(--text-caption);
+  font-size: var(--text-body-lg);
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;

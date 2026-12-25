@@ -17,6 +17,8 @@ export const BRAND_TAGLINE = "Find the projects that leave the light on.";
 export const NAV_LEADERBOARD = "Leaderboard";
 /** The leaderboard view's own heading (visually hidden): the name people search for. */
 export const LEADERBOARD_HEADING = "Porchlamp rankings";
+export const HOME_QUESTION = "Will they answer your pull request?";
+export const CARD_ANSWERED = "answered within two weeks";
 export const NAV_NOT_RANKED = "Not ranked";
 
 export const TAB_RANKED = "Ranked";
@@ -1494,8 +1496,11 @@ export const PARAM_MEANINGS = Object.freeze({
 });
 
 /** The number block of a ranked project's page: its label, and the line under the number; {count} is how many were measured. */
-export const PROJECT_NUMBER_LABEL = "First human reply";
-export const PROJECT_NUMBER_TEXT = "typical wait for an outside pull request, from {count} measured.";
+export const PROJECT_NUMBER_LABEL = "Answered within two weeks";
+export const PROJECT_NUMBER_TEXT = "of {count} pull requests from outside the project: a reply, a review, a merge or a close.";
+export const PROJECT_NUMBER_WAIT = "When someone answers, it usually takes {time}.";
+export const PROJECT_NUMBER_NEWCOMERS = "Newcomers, people with nothing merged here in the past year: {merged} of their {count} decided pull requests were merged.";
+export const PROJECT_MORE = "All measurements";
 /** The page's lede; {date} is the snapshot date. */
 export const PROJECT_LEDE = "What happens to a stranger's pull request here, in the Porchlamp snapshot of {date}.";
 /** The lede of a project the snapshot does not rank (its page stays at its address); {date} is the snapshot date. */
