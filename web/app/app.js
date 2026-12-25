@@ -55,13 +55,11 @@ import {
   patchTableBody,
   patchCardBody,
   syncPager,
-  syncMobileSortBar,
   scrollDeltaToReveal,
   personaVisibleForState,
   lastPageWhenPastEnd,
   prerenderedBoardKey,
   adoptPrerenderedBoard,
-  syncFindingsLine,
   pageDescription,
   listRows,
   listRowOpts,
@@ -86,7 +84,7 @@ import { renderDrawer } from "./views/drawer.js";
 import { parseRepoSlug, runLiveCheck } from "./livecheck.js";
 import { runLiveReplySample } from "./lookup.js";
 import { renderKeymapOverlay, actionForKeyEvent } from "./components/keymap.js";
-import { computeVisibleRange, rowKey, ROW_HEIGHT_PX, CARD_HEIGHT_PX, sortDirectionLabel, sortColumnLabel, syncHeaderSortDom, isPlainLeftClick, noReplyColumnLabel } from "./components/table.js";
+import { computeVisibleRange, rowKey, ROW_HEIGHT_PX, CARD_HEIGHT_PX, isPlainLeftClick } from "./components/table.js";
 import {
   renderAppHeader,
   renderChip,
@@ -235,15 +233,11 @@ export function boot(win = window, doc = document) {
   }
 
   function syncHeaderControls(state) {
-    const personaSelect = header.querySelector("[data-persona-select]");
     const ecoSelect = header.querySelector("[data-eco-select]");
     const searchInput = header.querySelector("[data-search-input]");
-    const personaGroup = header.querySelector("[data-header-persona-group]");
     const ecoGroup = header.querySelector("[data-header-eco-group]");
     const shown = headerControlsFor(state.tab);
-    if (personaGroup) personaGroup.hidden = !shown.persona;
     if (ecoGroup) ecoGroup.hidden = !shown.ecosystem;
-    if (personaSelect && personaSelect.value !== state.persona) personaSelect.value = state.persona;
     if (ecoSelect && ecoSelect.value !== state.ecosystem) ecoSelect.value = state.ecosystem;
     if (searchInput && doc.activeElement !== searchInput && searchInput.value !== state.query) {
       searchInput.value = state.query;
@@ -322,12 +316,6 @@ export function boot(win = window, doc = document) {
     };
   }
 
-  /** Updates only the `<th>` / button `aria-sort` attributes and sort arrows to match `state.sort` — never a shell rebuild. */
-  function syncSortHeaders(state) {
-    syncHeaderSortDom(main, state.sort, doc);
-    syncMobileSortBar(main, state.sort);
-  }
-
   /** The two tabs' counts, for the list now shown: a search, a language or a lens changes both without a new shell. */
   function syncTabCounts(state) {
     if (!state.leaderboard) return;
@@ -353,13 +341,8 @@ export function boot(win = window, doc = document) {
     // A board the export drew stays as it is until `syncView` has taken it over: a scroll before the data arrives
     // would otherwise patch the rows away.
     if (prerendered) return;
-    syncSortHeaders(state);
     syncTabCounts(state);
     if (state.leaderboard) syncPager(main, state.page, state.pageSize, state.leaderboard.total, "pager");
-
-    const noReplyHeader = main.querySelector('.leaderboard-table th[data-col="no_reply_14d"]');
-    const noReplyLabel = noReplyColumnLabel(state.report);
-    if (noReplyHeader && noReplyHeader.textContent !== noReplyLabel) noReplyHeader.textContent = noReplyLabel;
 
     const viewport = currentViewport();
     const rows = listRows(state);
@@ -374,8 +357,6 @@ export function boot(win = window, doc = document) {
     } else {
       const tbody = main.querySelector("[data-leaderboard-tbody]");
       if (tbody) {
-        const table = tbody.closest("table");
-        if (table) table.classList.toggle("stars-unaudited", !copy.hasAuditedStars(rows));
         const range = computeVisibleRange(viewport.scrollTop, viewport.height, rows.length);
         patchTableBody(tbody, doc, rows, range, opts);
       }
@@ -546,7 +527,6 @@ export function boot(win = window, doc = document) {
           drawnListHead = renderListHead(state);
           forgetOtherShapes("ranked");
           patchLeaderboardBody(state);
-          syncFindingsLine(main, state.report);
           drawnListHead = syncListHead(main, state, drawnListHead);
           return;
         }
@@ -567,7 +547,6 @@ export function boot(win = window, doc = document) {
     }
     if (shape.startsWith("table")) patchLeaderboardBody(state);
     syncFoundUnranked(main, state, doc);
-    syncFindingsLine(main, state.report);
     drawnListHead = syncListHead(main, state, drawnListHead);
   }
 
@@ -1006,10 +985,7 @@ export function boot(win = window, doc = document) {
   }
 
   header.addEventListener("change", (evt) => {
-    if (evt.target.matches("[data-persona-select]")) {
-      changeParamsAndFetch({ persona: evt.target.value });
-      if (store.getState().tab === "notranked") loadNotRanked();
-    } else if (evt.target.matches("[data-eco-select]")) {
+    if (evt.target.matches("[data-eco-select]")) {
       changeParamsAndFetch({ ecosystem: evt.target.value });
     }
   });
@@ -1240,39 +1216,8 @@ export function boot(win = window, doc = document) {
     loadLeaderboard();
   }
 
-  function goToPageSize(newPageSize) {
-    const state = store.getState();
-    if (!state.leaderboard) {
-      store.dispatch({ type: "SET_PAGE_SIZE", pageSize: newPageSize, page: 1 });
-      pushUrl(store.getState());
-      loadLeaderboard();
-      return;
-    }
-    const rows = state.leaderboard.rows;
-    const cursorIdxInPage = rows.findIndex((r) => rowKey(r) === state.selectedRepoKey);
-    const viewport = currentViewport();
-    const range = computeVisibleRange(viewport.scrollTop, viewport.height, rows.length);
-    const anchorIdxInPage = cursorIdxInPage !== -1 ? cursorIdxInPage : range.start;
-    const anchorAbsoluteIndex = (state.page - 1) * state.pageSize + anchorIdxInPage;
-    const newPage = Math.floor(anchorAbsoluteIndex / newPageSize) + 1;
-
-    store.dispatch({ type: "SET_PAGE_SIZE", pageSize: newPageSize, page: newPage });
-    pushUrl(store.getState());
-    revealListTop();
-    loadLeaderboard();
-  }
-
   main.addEventListener("change", (evt) => {
-    if (evt.target.matches("[data-mobile-sort-select]")) {
-      const nextSort = evt.target.value;
-      changeParamsAndFetch({ sort: nextSort });
-      announce(copy.sortedAnnouncement(sortColumnLabel(nextSort), sortDirectionLabel(nextSort)));
-      return;
-    }
-    if (evt.target.matches("[data-sort-field]")) return; // handled via click on <th>, not a <select>
-    if (evt.target.matches("[data-pager-size-select]")) {
-      goToPageSize(parseInt(evt.target.value, 10));
-    } else if (evt.target.matches("[data-notranked-pager-size-select]")) {
+    if (evt.target.matches("[data-notranked-pager-size-select]")) {
       store.dispatch({ type: "SET_NOTRANKED_PAGE_SIZE", pageSize: parseInt(evt.target.value, 10), page: 1 });
       pushUrl(store.getState());
       patchNotRankedBody(main, store.getState());
@@ -1281,13 +1226,6 @@ export function boot(win = window, doc = document) {
   });
 
   main.addEventListener("click", (evt) => {
-    if (evt.target.closest("[data-mobile-sort-dir]")) {
-      const current = store.getState().sort;
-      const next = current.startsWith("-") ? current.slice(1) : `-${current}`;
-      changeParamsAndFetch({ sort: next });
-      announce(copy.sortedAnnouncement(sortColumnLabel(next), sortDirectionLabel(next)));
-      return;
-    }
     // An empty list's ways out: drop the search and the ecosystem, or look in the other list.
     if (evt.target.closest("[data-clear-filters]")) {
       clearTimeout(searchDebounce);
@@ -1314,16 +1252,6 @@ export function boot(win = window, doc = document) {
       return;
     }
     if (evt.target.closest("[data-search-ranked]")) return goToTab("ranked");
-    const sortHeader = evt.target.closest("[data-sort-field]");
-    if (sortHeader) {
-      const field = sortHeader.dataset.sortField;
-      if (store.getState().tab !== "ranked") return; // the header is only ever meaningfully sortable on the rankings
-      const current = store.getState().sort;
-      const next = current === field ? `-${field}` : field;
-      changeParamsAndFetch({ sort: next });
-      announce(copy.sortedAnnouncement(sortColumnLabel(field), sortDirectionLabel(next)));
-      return;
-    }
     if (evt.target.closest("[data-pager-first]")) return goToPage(1);
     if (evt.target.closest("[data-pager-prev]")) return goToPage(store.getState().page - 1);
     if (evt.target.closest("[data-pager-next]")) return goToPage(store.getState().page + 1);
@@ -1544,11 +1472,6 @@ export function boot(win = window, doc = document) {
       return;
     }
 
-    if ((evt.key === "Enter" || evt.key === " ") && doc.activeElement?.matches?.("th[data-sort-field]")) {
-      evt.preventDefault();
-      doc.activeElement.click();
-      return;
-    }
 
     if (
       evt.key === " " &&
@@ -1653,13 +1576,6 @@ export function boot(win = window, doc = document) {
         if (s.tab === "notranked") goToNotRankedPage(s.notRankedPage - 1);
         else goToPage(s.page - 1);
         break;
-      case "open-persona-menu": {
-        if (isInputFocused || s.repo || s.keymapOpen) return;
-        const personaGroup = header.querySelector("[data-header-persona-group]");
-        if (personaGroup && personaGroup.hidden) return;
-        header.querySelector("[data-persona-select]")?.focus();
-        break;
-      }
       case "toggle-theme":
         if (isInputFocused || s.repo || s.keymapOpen) return;
         header.querySelector("[data-theme-toggle]")?.click();

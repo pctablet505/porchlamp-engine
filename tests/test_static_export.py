@@ -43,6 +43,7 @@ verify_static_export = _load_script("verify_static_export")
 _FIXTURE_CATCHES = (
     "sort order ignored",
     "ecosystem filter ignored",
+    "a project of the very name typed not first",
     "repo looked up in the wrong bucket",
 )
 
@@ -59,6 +60,9 @@ def site(tmp_path_factory):
     build_snapshot(conn, db)
     # The helpers write every row as "python"; with one ecosystem the filter is a no-op.
     conn.execute("UPDATE repositories SET ecosystem = 'rust' WHERE snapshot_id = ? AND rowid % 3 = 0", (SNAPSHOT_ID,))
+    # A name the others ("repo-0133") hold too, on the lowest ranked project: what a search for a common name meets.
+    conn.execute("UPDATE repositories SET name = 'repo' WHERE snapshot_id = ? AND rank = (SELECT MAX(rank) FROM repositories WHERE snapshot_id = ?)",
+                 (SNAPSHOT_ID, SNAPSHOT_ID))
     conn.commit()
     finalize(conn, db)
     conn.close()

@@ -22,7 +22,6 @@ export const KEY_ACTIONS = Object.freeze([
   { key: "[", action: "prev-page", globalOnly: true },
   { key: "l", action: "nav-leaderboard", globalOnly: true },
   { key: "m", action: "nav-methodology", globalOnly: true },
-  { key: "p", action: "open-persona-menu", globalOnly: true },
   { key: "t", action: "toggle-theme", globalOnly: true },
   { key: "?", action: "toggle-keymap", globalOnly: true },
 ]);

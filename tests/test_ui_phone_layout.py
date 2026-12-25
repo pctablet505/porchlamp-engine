@@ -142,10 +142,12 @@ if (!bottom() || bottom().disabled) return { missing: 'a bottom next button' };
 win.scrollTo(0, doc.documentElement.scrollHeight);
 await sleep(600);
 const before = win.scrollY;
-const top = doc.querySelector('.pager:not(.pager-bottom)').getBoundingClientRect().top + win.scrollY;
 bottom().click();
 await sleep(1500);
-return { before, after: win.scrollY, pagerTop: top, status: doc.querySelector('[data-pager-status]').textContent };
+const first = doc.querySelector('.leaderboard-table tbody tr[data-owner]').getBoundingClientRect();
+const bars = [...doc.querySelectorAll('.app-header, .app-primary-nav')].filter((el) => win.getComputedStyle(el).position === 'sticky');
+return { before, firstRowTop: first.top, covered: bars.reduce((sum, el) => sum + el.getBoundingClientRect().height, 0), viewportHeight: win.innerHeight,
+         status: doc.querySelector('[data-pager-status]').textContent };
 """
 )
 
@@ -168,20 +170,25 @@ return {
   clientWidth: doc.documentElement.clientWidth,
   scrollWidth: doc.documentElement.scrollWidth,
   visibleHeaderCount: ths.length,
+  rowHeights: [...new Set([...doc.querySelectorAll('.leaderboard-table tbody tr[data-owner]')].map((tr) => Math.round(tr.getBoundingClientRect().height)))],
   overlaps,
 };
 """
 )
 
-_MOBILE_SORT = (
+_TABS_AFTER_SEARCH = (
     _READY
     + """
-const select = await until(() => doc.querySelector('[data-mobile-sort-select]'), 15000);
-const dir = doc.querySelector('[data-mobile-sort-dir]');
-return {
-  hasSelect: Boolean(select && select.getBoundingClientRect().width > 0),
-  hasDir: Boolean(dir && dir.getBoundingClientRect().width > 0),
-};
+const count = (tab) => doc.querySelector(`.tabs [data-route-tab="${tab}"] .count`).textContent;
+const cards = () => doc.querySelectorAll('[data-leaderboard-cards] > [data-owner]').length;
+if (!(await until(() => cards() > 5, 15000))) return { missing: 'the list' };
+const before = { listed: count('ranked'), leftOut: count('notranked') };
+const input = doc.querySelector('[data-search-input]');
+input.value = %r;
+input.dispatchEvent(new win.Event('input', { bubbles: true }));
+if (!(await until(() => cards() > 0 && cards() < 6, 15000))) return { missing: 'the list of matches' };
+await sleep(800);
+return { before, listed: count('ranked'), leftOut: count('notranked'), cards: cards() };
 """
 )
 
@@ -300,7 +307,7 @@ def measured(tmp_path_factory):
         {"name": "desktop-1024-lens", "path": "./?persona=first_timer", "width": 1024, "height": 800, "script": _TABLET_RANKED},
         {"name": "desktop-1280-lens", "path": "./?persona=first_timer", "width": 1280, "height": 800, "script": _TABLET_RANKED},
         {"name": "tablet-nav", "path": "./", **TABLET, "script": _TABLET_NAV},
-        {"name": "mobile-sort", "path": "./", **PHONE, "script": _MOBILE_SORT},
+        {"name": "tabs-after-search", "path": "./", **PHONE, "script": _TABS_AFTER_SEARCH % first["name"]},
         {"name": "desktop-sticky-nav", "path": "./", **DESKTOP, "script": _DESKTOP_STICKY_NAV},
         {"name": "retired-matrix", "path": f"./matrix/?q={first['name']}", **PHONE, "script": _RETIRED},
         {"name": "retired-weights", "path": "./weights/?w=0.3,0.2,0.2,0.2,0.1&sort=-coverage&page=2", **PHONE, "script": _RETIRED},
@@ -358,7 +365,7 @@ def test_going_to_the_next_page_from_the_bottom_returns_to_the_top_of_the_list(m
     got = measured["pager"]
     assert "missing" not in got, got
     assert got["before"] > 300, got  # the case really started at the bottom of a long page
-    assert got["after"] <= got["pagerTop"], got
+    assert got["covered"] <= got["firstRowTop"] <= got["viewportHeight"] / 2, got  # below the bars that stay, near the top
     assert got["status"].startswith("Page 2"), got
 
 
@@ -391,13 +398,14 @@ def test_tablet_768px_ranked_table_fits_without_overflow_or_header_overlap(measu
         got = measured[key]
         assert got["innerWidth"] == 768, got
         assert got["scrollWidth"] <= got["innerWidth"], got
-        assert got["visibleHeaderCount"] >= 6, got
+        assert got["visibleHeaderCount"] == 3, got
+        assert got["rowHeights"] == [40], got  # the height the list's windowing counts with (table.js ROW_HEIGHT_PX)
         assert got["overlaps"] == [], got
 
 
 def test_the_ranked_table_never_scrolls_the_page_sideways_on_a_laptop(measured):
     """From 1024px the table keeps the window as its scroll container (for its sticky header), so the page itself must
-    hold it: below 1,366px four columns leave, and a lens list has one more column than the rest."""
+    hold it."""
     for key in ("desktop-1024-ranked", "desktop-1024-lens", "desktop-1280-lens"):
         got = measured[key]
         assert got["scrollWidth"] <= got["clientWidth"], got
@@ -410,10 +418,11 @@ def test_tablet_768px_nav_shows_every_entry_without_scrolling(measured):
     assert row["scrollWidth"] <= row["clientWidth"], row
 
 
-def test_phone_ranked_shows_mobile_sort_bar(measured):
-    got = measured["mobile-sort"]
-    assert got["hasSelect"] is True, got
-    assert got["hasDir"] is True, got
+def test_a_search_changes_both_tab_counts_with_the_list(measured):
+    got = measured["tabs-after-search"]
+    assert "missing" not in got, got
+    assert got["listed"] == str(got["cards"]) != got["before"]["listed"], got
+    assert got["leftOut"] != got["before"]["leftOut"], got
 
 
 def test_desktop_primary_nav_stays_sticky_below_header(measured):

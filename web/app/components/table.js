@@ -1,15 +1,13 @@
 // components/table.js — the leaderboard table: column header, per-row cell
-// markup, the client-side D-TIE-1 level derivation, and real DOM element
-// builders (`createRowElement`, `updateRowElement`) used by `patchRows`
-// instead of `innerHTML` on the table body. `rowCells` is the single
+// markup, and real DOM element builders (`createRowElement`,
+// `updateRowElement`) used by `patchRows` instead of `innerHTML` on the
+// table body. `rowCells` is the single
 // source of truth for a row's per-cell HTML so the "create" and "update"
 // paths can never drift apart.
 
 import * as copy from "../copy.js";
-import { renderCoverageBadge, renderQuadrant, renderSuspicionIcon, renderTierCell } from "./badge.js";
-import { renderSparkbarGroup } from "./sparkbar.js";
 import { projectPath } from "../routes.js";
-import { answeredPercent, percentWhole, replyTimeShort } from "../views/project.js";
+import { answeredPercent, replyTimeShort } from "../views/project.js";
 import { escapeHtml } from "../escape.js";
 
 // web/prerender.mjs escapes the page heads it writes with escape.js's escape, which it imports from here.
@@ -18,17 +16,9 @@ export { escapeHtml };
 export const PILLAR_ORDER = ["responsiveness", "criticality", "governance", "rigor", "accessibility"];
 
 /**
- * The sort-encoding contract (documented here, in copy.js, and in
- * scripts/serve_ui_fixtures.py's module docstring — all three MUST
- * agree): `sort=<field>` means that field's "best first" direction —
- * DESCENDING for every score/coverage-like field (higher is better),
- * ASCENDING for `rank`/`tier` (rank 1 and tier S are already "best"). A
- * leading `-` (`sort=-<field>`) reverses that default. Clicking an
- * unsorted column header applies the field's default (best-first)
- * direction; clicking the ALREADY-active column's header toggles the `-`
- * prefix. This one function is the single source of truth for what
- * direction a given `sort` value actually produces, so the `aria-sort`
- * label rendered on the header can never disagree with the real order.
+ * What a `sort` value means, here and in scripts/serve_ui_fixtures.py: `sort=<field>` is that field's best first,
+ * descending for every score, coverage and share, ascending for the rank, the tier and the wait for a first reply; a
+ * leading `-` turns it around.
  */
 export function sortDirectionLabel(sortField) {
   const field = sortField.startsWith("-") ? sortField.slice(1) : sortField;
@@ -38,52 +28,16 @@ export function sortDirectionLabel(sortField) {
   return effectiveDescending ? "descending" : "ascending";
 }
 
-/** Human-readable column label for a `sort` field (`p_rigor` -> "Rigor", `porchlamp` -> "Score", etc.). */
-export function sortColumnLabel(sortField) {
-  const field = String(sortField || "").replace(/^-/, "");
-  if (field.startsWith("p_")) {
-    const pillar = field.slice(2);
-    return copy.PILLAR_NAMES[pillar] || pillar;
-  }
-  const col = COLUMNS.find((c) => c.key === field);
-  return col ? col.label : field;
-}
-
 export const ROW_HEIGHT_PX = 40;
 
 const COLUMNS = [
-  { key: "repository", label: copy.COLUMN_REPOSITORY, sortable: false },
-  { key: "answered", label: copy.PROJECT_NUMBER_LABEL, sortable: false },
-  { key: "first_reply", label: copy.COLUMN_FIRST_REPLY, sortable: false },
+  { key: "repository", label: copy.COLUMN_REPOSITORY },
+  { key: "answered", label: copy.PROJECT_NUMBER_LABEL },
+  { key: "first_reply", label: copy.COLUMN_FIRST_REPLY },
 ];
 
 export function rowKey(row) {
   return `${row.owner}/${row.name}`;
-}
-
-/**
- * D-TIE-1's ordering key, restricted to the fields the API row contract
- * (06 §4) actually sends. Levels 6 (TTFHR p75) and 7 (last non-bot commit
- * date) are store-only and never reach the client, so this function can
- * only place a difference at levels 1, 2, 3, 4, 5 or 8. Returns the first
- * level at which `a` and `b` differ; two distinct rows always differ by
- * level 8 (owner/name is a natural key) if nothing earlier does.
- */
-export function decidingTieLevel(a, b) {
-  const round2 = (v) => (v === null || v === undefined ? v : Math.round(v * 100) / 100);
-  const levels = [
-    [1, round2(a.porchlamp), round2(b.porchlamp)],
-    [2, a.coverage, b.coverage],
-    [3, a.p_responsiveness, b.p_responsiveness],
-    [4, a.friction, b.friction],
-    [5, a.leverage, b.leverage],
-  ];
-  for (const [level, va, vb] of levels) {
-    const na = va === null || va === undefined ? Number.NEGATIVE_INFINITY : va;
-    const nb = vb === null || vb === undefined ? Number.NEGATIVE_INFINITY : vb;
-    if (na !== nb) return level;
-  }
-  return 8; // owner/name is a natural key: two distinct rows always differ here if nothing else did
 }
 
 export function isTieMate(row, previousRow) {
@@ -92,113 +46,15 @@ export function isTieMate(row, previousRow) {
   return !!previousRow && row.tie_group !== null && previousRow.tie_group === row.tie_group;
 }
 
-/**
- * The no-reply column's header: "No reply in {deadline_days} days", the deadline from the report (`report.values`);
- * without a report (the dev API, an export without --stats) the parameter's own name.
- */
-export function noReplyColumnLabel(report) {
-  const days = report && report.values ? report.values.deadline_days : null;
-  return days ? copy.COLUMN_NO_REPLY.replace("{deadline_days}", days) : copy.paramName("gr14_ghost_rate");
-}
-
-/** `labels.noReply` is the no-reply column's header (`noReplyColumnLabel`); without it, the parameter's name. */
-export function renderColumnHeader(sortField, showPersonaDelta, labels = {}) {
-  const cells = COLUMNS.filter((c) => !c.personaOnly || showPersonaDelta)
-    .map((col) => {
-      // data-col pairs a <th> with its <td> (which already carries
-      // data-cell), so a column can be shown/hidden as a unit. Without it
-      // only sortable columns were addressable, and hiding a body cell
-      // without its header shifts every column after it.
-      if (col.key === "pillars") {
-        const pillarButtons = PILLAR_ORDER.map((p) => {
-          const field = `p_${p}`;
-          const isActive = sortField.replace(/^-/, "") === field;
-          const dir = isActive ? sortDirectionLabel(sortField) : null;
-          const ariaSort = dir ? ` aria-sort="${dir}"` : "";
-          const arrow = dir ? ` <span class="sort-arrow" aria-hidden="true">${dir === "ascending" ? "↑" : "↓"}</span>` : "";
-          const shortLabel = copy.PILLAR_SHORT_NAMES[p] || p;
-          const tooltip = copy.pillarSortTooltip(p);
-          return (
-            `<button type="button" class="pillar-sort-btn${isActive ? " is-active" : ""}" ` +
-            `data-sortable="true" data-sort-field="${field}" title="${escapeHtml(tooltip)}" ` +
-            `aria-label="${escapeHtml(tooltip)}"${ariaSort}>${escapeHtml(shortLabel)}${arrow}</button>`
-          );
-        }).join(`<span class="pillar-sort-sep" aria-hidden="true">·</span>`);
-        return `<th data-col="${col.key}"><span class="pillars-col-header" aria-label="${escapeHtml(col.label)}">${pillarButtons}</span></th>`;
-      }
-      if (!col.sortable) {
-        const tooltip = col.vanity ? ` title="${escapeHtml(copy.VANITY_TOOLTIP)}"` : "";
-        const label = col.key === "no_reply_14d" && labels.noReply ? labels.noReply : col.label;
-        if (String(sortField || "").replace(/^-/, "") === col.key) { // the column the list is ordered by
-          const dir = sortDirectionLabel(sortField);
-          const glyph = dir === "ascending" ? "↑" : "↓";
-          return `<th data-col="${col.key}" class="is-active" aria-sort="${dir}">${escapeHtml(label)} <span class="sort-arrow" aria-hidden="true">${glyph}</span></th>`;
-        }
-        return `<th data-col="${col.key}"${tooltip}>${escapeHtml(label)}</th>`;
-      }
-      const isActive = sortField.replace(/^-/, "") === col.key;
-      const dir = isActive ? sortDirectionLabel(sortField) : null;
-      const ariaSort = dir ? ` aria-sort="${dir}"` : "";
-      const activeCls = isActive ? ` class="is-active"` : "";
-      const arrow = dir ? ` <span class="sort-arrow" aria-hidden="true">${dir === "ascending" ? "↑" : "↓"}</span>` : "";
-      return (
-        `<th data-col="${col.key}"${activeCls} data-sortable="true" data-sort-field="${col.key}" tabindex="0"` +
-        `${ariaSort}>${escapeHtml(col.label)}${arrow}</th>`
-      );
-    })
-    .join("");
-  return `<tr>${cells}</tr>`;
-}
-
-/**
- * Updates `aria-sort`, `.is-active`, and `.sort-arrow` (`↑`/`↓`) in place on
- * an existing `<thead>` without replacing `thead.innerHTML` (preserving focus).
- */
-export function syncHeaderSortDom(thead, sortField, doc = thead?.ownerDocument) {
-  if (!thead || typeof thead.querySelectorAll !== "function") return;
-  const activeField = String(sortField || "rank").replace(/^-/, "");
-  const dir = sortDirectionLabel(sortField || "rank");
-  for (const el of thead.querySelectorAll("[data-sort-field]")) {
-    const field = el.dataset?.sortField || (typeof el.getAttribute === "function" ? el.getAttribute("data-sort-field") : null);
-    const isActive = field === activeField;
-    el.classList?.toggle("is-active", isActive);
-    const existingArrow = typeof el.querySelector === "function" ? el.querySelector(".sort-arrow") : null;
-    if (!isActive) {
-      if (typeof el.hasAttribute === "function" ? el.hasAttribute("aria-sort") : true) {
-        el.removeAttribute?.("aria-sort");
-      }
-      if (existingArrow) existingArrow.remove();
-      continue;
-    }
-    if (el.getAttribute?.("aria-sort") !== dir) el.setAttribute?.("aria-sort", dir);
-    const glyph = dir === "ascending" ? "↑" : "↓";
-    if (existingArrow) {
-      if (existingArrow.textContent !== glyph) existingArrow.textContent = glyph;
-    } else if (doc && typeof doc.createElement === "function" && typeof el.appendChild === "function") {
-      const span = doc.createElement("span");
-      span.className = "sort-arrow";
-      span.setAttribute("aria-hidden", "true");
-      span.textContent = glyph;
-      el.appendChild(span);
-    }
-  }
-}
-
-function pillarBarsHtml(row) {
-  const pillars = PILLAR_ORDER.map((p) => ({
-    id: p,
-    label: copy.PILLAR_NAMES[p],
-    score: row[`p_${p}`],
-    coverage: row[`c_${p}`],
-  }));
-  return renderSparkbarGroup(pillars);
-}
-
-function deltaHtml(row) {
-  if (typeof row.rank_delta !== "number") return `<span class="delta-flat">${copy.MISSING_VALUE}</span>`;
-  if (row.rank_delta > 0) return `<span class="delta-up">▲${row.rank_delta}</span>`;
-  if (row.rank_delta < 0) return `<span class="delta-down">▼${Math.abs(row.rank_delta)}</span>`;
-  return `<span class="delta-flat">—</span>`;
+/** The column headers; the one the list is ordered by says so. */
+export function renderColumnHeader(sort) {
+  const cells = COLUMNS.map(({ key, label }) => {
+    if (String(sort || "").replace(/^-/, "") !== key) return `<th data-col="${key}">${escapeHtml(label)}</th>`;
+    const dir = sortDirectionLabel(sort);
+    const arrow = `<span class="sort-arrow" aria-hidden="true">${dir === "ascending" ? "↑" : "↓"}</span>`;
+    return `<th data-col="${key}" aria-sort="${dir}">${escapeHtml(label)} ${arrow}</th>`;
+  });
+  return `<tr>${cells.join("")}</tr>`;
 }
 
 /** A count with commas between the thousands (`1,234`), the same bytes in every locale: the export prints it too. */
@@ -223,29 +79,22 @@ export function firstReplyHtml(row, top = false) {
   return `<span title="${sample}">${value}</span>` + (top && measured ? `<span class="reply-sample">${sample}</span>` : "");
 }
 
-/** The no-reply cell: the 14-day no-reply share as a whole percent (project.js `percentWhole`), `—` when it is not
- *  measured. */
-export function noReplyHtml(row) {
-  return typeof row.no_reply_14d_share === "number" ? escapeHtml(percentWhole(row.no_reply_14d_share)) : copy.MISSING_VALUE;
-}
-
 /** The share of outside pull requests answered within the deadline, or that too few were counted to give one. */
 export function answeredHtml(row) {
   return row.no_reply_14d_share == null ? escapeHtml(copy.PROJECT_NUMBER_NONE) : `<b>${answeredPercent(row.no_reply_14d_share)}</b>`;
 }
 
 /**
- * The single source of truth for a row's per-cell HTML, in column order
- * (respecting `showPersonaDelta`). Both `createRowElement` (new nodes) and
+ * The single source of truth for a row's per-cell HTML, in column order. Both `createRowElement` (new nodes) and
  * `updateRowElement` (cell-level patch of existing nodes) call this, so the
  * two paths cannot render different markup for the same data.
  */
 export function rowCells(row, opts) {
-  const { previousRow = null, showPersonaDelta = false, top = false, ranked = false } = opts || {};
+  const { previousRow = null, onLens = false, top = false, ranked = false } = opts || {};
   const tied = ranked && isTieMate(row, previousRow);
 
   const cells = [
-    { key: "repository", html: repoLineHtml(row, showPersonaDelta, ranked) },
+    { key: "repository", html: repoLineHtml(row, onLens, ranked) },
     { key: "answered", html: answeredHtml(row), numeric: true },
     { key: "first_reply", html: firstReplyHtml(row, top), numeric: true },
   ];
@@ -332,7 +181,6 @@ export function updateRowElement(tr, row, opts) {
   const tds = tr.children;
   for (let i = 0; i < cells.length; i++) {
     const td = tds[i];
-    if (!td) continue; // defensive: showPersonaDelta toggled columns, handled by full rebuild upstream
     if (td.dataset.rendered !== cells[i].html) {
       td.innerHTML = cells[i].html;
       td.dataset.rendered = cells[i].html;
@@ -371,9 +219,7 @@ export function updateSpacerElement(tr, heightPx) {
   if (tr.hidden !== hidden) tr.hidden = hidden;
 }
 
-export function columnCount(showPersonaDelta) {
-  return COLUMNS.filter((c) => !c.personaOnly || showPersonaDelta).length;
-}
+export const COLUMN_COUNT = COLUMNS.length;
 
 /**
  * Computes the [start, end) slice of `rows` to actually render, given the
@@ -390,8 +236,7 @@ export function computeVisibleRange(scrollTop, viewportHeight, totalRows, buffer
 /** Estimated card height for the < 768px windowed card list (06 §5). */
 export const CARD_HEIGHT_PX = 80;
 
-// --- The < 768px card list (06 §5). `renderCard`/`renderCardList` are the
-// pure string form (used by tests and any non-windowed caller);
+// --- The < 768px card list (06 §5). `renderCard` is the pure string form;
 // `createCardElement`/`updateCardElement` above are the DOM builders
 // app.js patches through, on the same keyed-diff path as the desktop
 // table (the keyed-diff path applies at every breakpoint). ---
@@ -403,10 +248,10 @@ function cardAnswerHtml(row, short) {
 }
 
 function cardInnerHtml(row, opts) {
-  const { previousRow = null, showPersonaDelta = false, top = false, ranked = false } = opts || {};
+  const { previousRow = null, onLens = false, top = false, ranked = false } = opts || {};
   const tied = ranked && isTieMate(row, previousRow);
   const html =
-    `<div>${repoLineHtml(row, showPersonaDelta, ranked)}</div>` +
+    `<div>${repoLineHtml(row, onLens, ranked)}</div>` +
     `<div class="leaderboard-card-replies">${top ? `${firstReplyHtml(row)} ${escapeHtml(copy.CARD_FIRST_REPLY)} · ` : ""}${cardAnswerHtml(row, top)}</div>`;
   return { html, tied };
 }
@@ -460,12 +305,3 @@ export function updateCardSpacerElement(div, heightPx) {
   div.hidden = heightPx <= 0;
 }
 
-export function renderCardList(rows, opts) {
-  return (
-    `<div class="leaderboard-cards">` +
-    rows
-      .map((row, i) => renderCard(row, { previousRow: i > 0 ? rows[i - 1] : null, showPersonaDelta: opts.showPersonaDelta }))
-      .join("") +
-    `</div>`
-  );
-}

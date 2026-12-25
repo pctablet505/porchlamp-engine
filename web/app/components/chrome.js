@@ -14,7 +14,7 @@ import { renderBrand } from "./brand.js";
 import { hook } from "./fill.js";
 import { escapeHtml } from "../escape.js";
 import { routeById, routePath } from "../routes.js";
-import { VALID_PERSONAS, hrefFor } from "../state.js";
+import { hrefFor } from "../state.js";
 
 /** The primary nav's entries, in order (routes.js ids): each view's own, then the current report and the lookup, pages
  *  of their own the app does not draw. */
@@ -53,36 +53,26 @@ export function renderNav(current, state = null) {
   return `<div class="primary-tabs">${links}</div>`;
 }
 
-//: Which of the header's selects a view shows: the lens and the ecosystem, on the two lists that read them. The search
-//: is on every view.
+//: Whether a view shows the header's language select: the two lists that read it. The search is on every view.
 export function headerControlsFor(view) {
   return {
-    persona: false,
     ecosystem: view === "ranked" || view === "notranked",
   };
 }
 
 const hidden = (shown) => (shown ? "" : " hidden");
 
-/** The app's lens and ecosystem selects: the header's controls on a page of the app, each hidden where `view` does
- *  not read it, so switching views in place only shows or hides them. With `state` (a list's page: the prerender and
- *  the app draw the same), the state's lens and ecosystem are the selected options; at the defaults (the first
- *  option of each) nothing is marked. */
+/** The app's language select, hidden where `view` does not read it, so switching views in place only shows or hides it.
+ *  With `state` (a list's page: the prerender and the app draw the same), the state's language is the selected option;
+ *  at the default (the first option) nothing is marked. */
 export function renderHeaderFilters(view, state = null) {
   const shown = headerControlsFor(view);
-  const persona = state && state.persona !== "balanced" ? state.persona : null;
   const ecosystem = state && state.ecosystem ? state.ecosystem : null;
   const picked = (value, chosen) => (value === chosen ? " selected" : "");
-  const lenses = VALID_PERSONAS.map((lens) => `<option value="${escapeHtml(lens)}"${picked(lens, persona)}>${escapeHtml(copy.PERSONA_NAMES[lens])}</option>`)
-    .join("");
   const ecosystems = copy.ECOSYSTEMS.map(
     ([value, label]) => `<option value="${escapeHtml(value)}"${picked(value, ecosystem)}>${escapeHtml(label)}</option>`
   ).join("");
   return (
-    `<span class="header-filter-group" data-header-persona-group="true"${hidden(shown.persona)}>` +
-    `<label class="field-label" for="persona-select">${escapeHtml(copy.PERSONA_LABEL)}</label>` +
-    `<select class="control" id="persona-select" data-persona-select="true">${lenses}</select>` +
-    `</span>` +
     `<span class="header-filter-group" data-header-eco-group="true"${hidden(shown.ecosystem)}>` +
     `<label class="field-label" for="eco-select">${escapeHtml(copy.ECOSYSTEM_LABEL)}</label>` +
     `<select class="control" id="eco-select" data-eco-select="true">` +

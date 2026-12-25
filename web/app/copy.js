@@ -38,7 +38,6 @@ export const THEME_TOGGLE_LABEL = "Toggle light/dark theme";
 export function snapshotChipTitle(snapshotId, benchmarkVersion) {
   return `${snapshotId} · benchmark ${benchmarkVersion}`;
 }
-export const PERSONA_LABEL = "Persona";
 export const ECOSYSTEM_LABEL = "Language";
 export const ECOSYSTEM_ALL = "All languages";
 /**
@@ -82,21 +81,6 @@ export const COLUMN_PORCHLAMP = "Score";
 export const COLUMN_COVERAGE = "Coverage";
 export const COLUMN_TIER = "Tier";
 export const COLUMN_QUADRANT = "Quadrant";
-export const COLUMN_PILLARS = "Pillars";
-export const COLUMN_DELTA = "Δ rank";
-export const COLUMN_SUSPICION = "Flags";
-export const COLUMN_STARS = "Audited stars";
-export const SORT_LABEL = "Sort by";
-export const SORT_DIRECTION_TOGGLE_LABEL = "Toggle sort direction";
-
-// U-3: vanity columns (audited stars) are never sortable; this is the
-// tooltip that says so wherever such a column header appears.
-export const VANITY_TOOLTIP = "audited, not scored";
-// The "Audited stars" column is hidden while no row on screen has an audit,
-// rather than showing a dash on every row.
-export function hasAuditedStars(rows) {
-  return (rows || []).some((r) => r && r.stars_audited != null);
-}
 
 export const PILLAR_NAMES = Object.freeze({
   responsiveness: "Responsiveness",
@@ -288,27 +272,8 @@ export function personaExtraDisclosure(count) {
   return `Also visible in this lens (${count})`;
 }
 
-// U-5: tie marks and the rank tooltip naming the deciding D-TIE-1 level.
-// Levels 6 (TTFHR p75) and 7 (last non-bot commit date) are store-only
-// fields not part of the API row contract (06 §4 does not list them), so
-// the client can only ever derive levels 1, 2, 3, 4, 5 and 8 — see
-// components/table.js's decidingTieLevel.
-export const TIE_MARK = "=";
-const TIE_LEVEL_LABELS = Object.freeze({
-  1: "the composite score",
-  2: "coverage",
-  3: "the responsiveness pillar",
-  4: "friction",
-  5: "leverage",
-  8: "owner/name (last resort)",
-});
-export function tieTooltip(level) {
-  const label = TIE_LEVEL_LABELS[level] || `tie-break level ${level}`;
-  return `Tied on composite score; separated from the row above by ${label}.`;
-}
-
 export function emptyLeaderboardText(gatedCount, unratedCount) {
-  return `No rated repositories match. ${gatedCount} gated and ${unratedCount} unrated are listed under Not ranked.`;
+  return `No projects are listed. ${gatedCount + unratedCount} are left out, each with its reason.`;
 }
 
 /** The ecosystem filter's label for a value (the value itself when it is not one of ECOSYSTEMS). */
@@ -387,12 +352,6 @@ const SUSPICION_FLAG_COPY = Object.freeze({
   black_hole:
     "Black hole (>50% of external non-bot PRs had received no maintainer reply, review, merge or close when the data was read, and 95% one-sided Wilson lower confidence bound > 50% over n >= 10 external PRs)",
 });
-export const SUSPICION_LABEL = "Suspicion flags";
-export function suspicionTooltip(flags) {
-  if (!flags || flags.length === 0) return "";
-  const formatted = flags.map((f) => (SUSPICION_FLAG_COPY[f] ? `${f} (${SUSPICION_FLAG_COPY[f]})` : f));
-  return `Flagged by: ${formatted.join(", ")}`;
-}
 
 export const BLACK_HOLE_EVIDENCE_HEADING = "How this Black hole status was determined";
 export const BLACK_HOLE_RULE_TEXT =
@@ -448,16 +407,6 @@ export function pagerStatusText(page, totalPages, totalRows) {
 export function reprojectedAnnouncement(personaName, count) {
   return `Re-projected under ${personaName}: ${count} rows moved.`;
 }
-// Sort encoding contract (mirrored exactly by
-// components/table.js's sortDirectionLabel and
-// scripts/serve_ui_fixtures.py's docstring): `sort=<field>` means that
-// field's own "best first" direction — descending for every score/
-// coverage-like field, ascending for rank/tier. A leading "-" reverses it.
-// First click on an unsorted column applies the default; a second click
-// on the SAME column toggles the "-" prefix.
-export function sortedAnnouncement(columnLabel, direction) {
-  return direction ? `Sorted by ${columnLabel} (${direction}).` : `Sorted by ${columnLabel}.`;
-}
 
 export const KEYMAP_TITLE = "Keyboard shortcuts";
 export const KEYMAP_CLOSE_LABEL = "Close";
@@ -469,7 +418,6 @@ export const KEYMAP_ENTRIES = Object.freeze([
   { keys: "] / [", action: "Next / previous page" },
   { keys: "L", action: "Go to Leaderboard" },
   { keys: "M", action: "Go to Methodology" },
-  { keys: "P", action: "Open the persona menu" },
   { keys: "T", action: "Toggle light/dark theme" },
   { keys: "?", action: "Open this keyboard shortcuts overlay" },
 ]);
@@ -948,28 +896,10 @@ export const DRAWER_GITHUB_LABEL = "View on GitHub ↗";
 export function drawerGithubUrl(owner, name) {
   return `https://github.com/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
 }
-export const PILLAR_SHORT_NAMES = Object.freeze({
-  responsiveness: "Resp",
-  criticality: "Crit",
-  governance: "Gov",
-  rigor: "Rigor",
-  accessibility: "Acc",
-});
-export function pillarSortTooltip(pillar) {
-  return `Sort by ${PILLAR_NAMES[pillar] || pillar}`;
-}
 export const ONBOARDING_SUBTITLE =
   "Evidence-based open-source repository ranking across 5 pillars: Responsiveness, Criticality, Governance, Rigor, and Accessibility.";
 export const ONBOARDING_METHODOLOGY_LINK = "How scores & gates work →";
 
-// --- Link to the static report page (scripts/export_static.py --stats) ---------------------------------
-// From the site root, since the app runs at every view's address. A real <a href> element: a crawler that
-// runs the app finds the finding and the link to its page without a click. (The methodology page's address
-// is in routes.js.)
-//: A template: report.json's values fill the slots, each a hook of its own id (views/leaderboard.js `fillFromReport`).
-//: Without a report the line is left out and only the link below it is drawn.
-export const FINDINGS_LINE = "In most open source projects we measured, one person gives most of the first answers.";
-export const FINDINGS_LINK_LABEL = "Read the report";
 /** The home's links to the lists (views/leaderboard.js `renderBrowseLinks`): the nav's name and its lines' labels. */
 export const HOME_BROWSE_LABEL = "Browse";
 /** The one row the home folds those lines under; the links themselves stay in the page, closed until the reader opens them. */
@@ -1019,9 +949,8 @@ export const LIST_INTRO_FASTEST_SAMPLE =
   "A median is listed only when it comes from {min_n} or more pull requests.";
 export const LIST_CAVEAT_FASTEST =
   "This is one measure, not the Porchlamp score, which weighs {parameters} parameters across {pillars} pillars.";
-/** The leaderboard's two reply columns (components/table.js); without a report the second is PARAM_NAMES's name. */
+/** The leaderboard's reply column (components/table.js). */
 export const COLUMN_FIRST_REPLY = "First reply (median)";
-export const COLUMN_NO_REPLY = "No reply in {deadline_days} days";
 /** A median's sample: the first-reply cell's title, and a second line of it on the fastest-reply lists. */
 export const REPLY_SAMPLE_TEXT = "{n} pull requests";
 /** Digit-free templates for curated hub reply-time summaries (filled from hubs.json). */

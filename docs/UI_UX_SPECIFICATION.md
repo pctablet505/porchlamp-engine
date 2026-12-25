@@ -71,7 +71,7 @@ them. Most of them come from something a reader ran into; where a test holds a r
   that sorts stays a column header, with `aria-sort`. Plain text takes focus only when it has an explanation to show.
 - One `h1` to a page, and no heading level skipped.
 - Every input and select has a label, an `id` and a `name`.
-- A count or a badge has a space before it, so a screen reader does not run it into the word ("Ranked 3,480").
+- A count or a badge has a space before it, so a screen reader does not run it into the word ("Listed 4,080").
 - A change away from the reader's focus is announced once, in a polite live region, and what it says is true.
 - Motion lasts 200 ms at most, and none for a reader who asks for less.
 

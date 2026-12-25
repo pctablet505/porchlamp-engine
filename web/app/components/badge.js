@@ -38,11 +38,3 @@ export function renderQuadrant(quadrant) {
   return `<span class="${cls}"><span class="quadrant-glyph" aria-hidden="true">${glyph}</span> ${escapeHtml(label)}</span>`;
 }
 
-/** Suspicion icon with the detector-name reason list on hover/focus. */
-export function renderSuspicionIcon(flags) {
-  if (!flags || flags.length === 0) return "";
-  const tooltip = copy.suspicionTooltip(flags);
-  return (
-    `<span class="suspicion-icon" tabindex="0" role="img" aria-label="${escapeHtml(copy.SUSPICION_LABEL)}: ${escapeHtml(flags.join(", "))}" title="${escapeHtml(tooltip)}">⚠</span>`
-  );
-}

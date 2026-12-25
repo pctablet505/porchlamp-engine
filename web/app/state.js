@@ -920,16 +920,6 @@ export function reduce(state, action) {
     }
     case "SET_PAGE":
       return { ...state, page: action.page, rankedPage: action.page };
-    case "SET_PAGE_SIZE": {
-      const nextPage = action.page ?? state.page;
-      return {
-        ...state,
-        pageSize: action.pageSize,
-        page: nextPage,
-        rankedPageSize: action.pageSize,
-        rankedPage: nextPage,
-      };
-    }
     case "SET_NOTRANKED_PAGE":
       return { ...state, notRankedPage: action.page, page: action.page };
     case "SET_NOTRANKED_PAGE_SIZE": {

@@ -16,7 +16,7 @@ import {
   createSpacerElement,
   updateSpacerElement,
   computeVisibleRange,
-  columnCount,
+  COLUMN_COUNT,
   rowKey,
   ROW_HEIGHT_PX,
 } from "../components/table.js";
@@ -38,7 +38,7 @@ const LIMIT_MS = FRAME_BUDGET_MS * FRAME_BUDGET_MARGIN * HOST_FACTOR;
 // was not what production runs. Any change to leaderboard.js's patchRows call
 // belongs here too.
 function patchWindow(doc, tbody, rows, range, opts) {
-  const colCount = columnCount(opts.showPersonaDelta);
+  const colCount = COLUMN_COUNT;
   const topHeight = range.start * ROW_HEIGHT_PX;
   const bottomHeight = Math.max(0, rows.length - range.end) * ROW_HEIGHT_PX;
   const windowed = [{ kind: "spacer-top", height: topHeight }];
@@ -53,7 +53,7 @@ function patchWindow(doc, tbody, rows, range, opts) {
       item.kind === "row"
         ? createRowElement(doc, item.row, {
             previousRow: item.index > 0 ? rows[item.index - 1] : null,
-            showPersonaDelta: opts.showPersonaDelta,
+            onLens: opts.onLens,
           })
         : createSpacerElement(doc, `__${item.kind}__`, colCount, item.height),
     (node, item) => {
@@ -63,7 +63,7 @@ function patchWindow(doc, tbody, rows, range, opts) {
       }
       updateRowElement(node, item.row, {
         previousRow: item.index > 0 ? rows[item.index - 1] : null,
-        showPersonaDelta: opts.showPersonaDelta,
+        onLens: opts.onLens,
         selected: opts.selectedRepoKey === rowKey(item.row),
       });
     }
@@ -85,7 +85,7 @@ test("U-13/U-19: 1,000 synthetic rows (the max page size) — initial windowed p
 
   const range = computeVisibleRange(0, 600, rows.length);
   const t0 = performance.now();
-  patchWindow(doc, tbody, rows, range, { showPersonaDelta: false, selectedRepoKey: null });
+  patchWindow(doc, tbody, rows, range, { onLens: false, selectedRepoKey: null });
   const elapsed = performance.now() - t0;
 
   const rendered = tbody.children.filter((tr) => !tr.hasAttribute("aria-hidden"));
@@ -111,7 +111,7 @@ test("U-12/U-13: 60 simulated scroll steps — no patch exceeds the frame budget
   let advanced = 0;
 
   patchWindow(doc, tbody, rows, computeVisibleRange(scrollTop, viewportHeight, rows.length), {
-    showPersonaDelta: false,
+    onLens: false,
     selectedRepoKey: null,
   });
 
@@ -126,7 +126,7 @@ test("U-12/U-13: 60 simulated scroll steps — no patch exceeds the frame budget
     assert.ok(table.children.includes(tbody), `tbody was removed from table.children at step ${step}`);
 
     const t0 = performance.now();
-    patchWindow(doc, tbody, rows, range, { showPersonaDelta: false, selectedRepoKey: null });
+    patchWindow(doc, tbody, rows, range, { onLens: false, selectedRepoKey: null });
     frameTimes.push(performance.now() - t0);
 
     const ranks = visibleRanksIn(tbody);
@@ -162,14 +162,14 @@ test("U-19: a one-row data change patches exactly one <tr>", () => {
   table.appendChild(tbody);
   const range = computeVisibleRange(2400, 600, rows.length); // scrolled well past the first page, matching the live-browser check
 
-  patchWindow(doc, tbody, rows, range, { showPersonaDelta: false, selectedRepoKey: null });
+  patchWindow(doc, tbody, rows, range, { onLens: false, selectedRepoKey: null });
 
   const targetIndex = Math.floor((range.start + range.end) / 2);
   const changedRows = rows.slice();
   changedRows[targetIndex] = { ...changedRows[targetIndex], no_reply_14d_share: 0.25 };
 
   const beforeLen = doc.mutationLog.length;
-  patchWindow(doc, tbody, changedRows, range, { showPersonaDelta: false, selectedRepoKey: null });
+  patchWindow(doc, tbody, changedRows, range, { onLens: false, selectedRepoKey: null });
   const touched = trsTouchedSince(doc, beforeLen);
 
   assert.equal(touched.size, 1, `expected exactly one <tr> touched, got ${touched.size}`);

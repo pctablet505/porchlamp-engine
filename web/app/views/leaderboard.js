@@ -19,7 +19,7 @@ import {
   isTieMate,
   renderCard,
   handleRepoLinkClick,
-  columnCount,
+  COLUMN_COUNT,
   createRowElement,
   updateRowElement,
   createSpacerElement,
@@ -30,11 +30,7 @@ import {
   updateCardSpacerElement,
   computeVisibleRange,
   renderColumnHeader,
-  renderCardList,
-  noReplyColumnLabel,
   groupThousands,
-  sortDirectionLabel,
-  PILLAR_ORDER,
   ROW_HEIGHT_PX,
   CARD_HEIGHT_PX,
 } from "../components/table.js";
@@ -235,60 +231,14 @@ export function tabHrefs(state) {
   return { ranked: hrefFor(state, "ranked"), notranked: hrefFor(state, "notranked") };
 }
 
-const MOBILE_SORT_FIELDS = [
-  ["rank", () => copy.COLUMN_RANK],
-  ["porchlamp", () => copy.COLUMN_PORCHLAMP],
-  ["coverage", () => copy.COLUMN_COVERAGE],
-  ["tier", () => copy.COLUMN_TIER],
-  ...PILLAR_ORDER.map((p) => [`p_${p}`, () => `${copy.COLUMN_PILLARS}: ${copy.PILLAR_NAMES[p] || p}`]),
-];
-
-/**
- * Compact sort bar rendered above the `< 768px` card list so mobile users
- * have full sort field + direction parity with desktop's `<th>` headers.
- */
-export function renderMobileSortBar(sort = "rank") {
-  const safeSort = sort || "rank";
-  const activeField = safeSort.replace(/^-/, "");
-  const dir = sortDirectionLabel(safeSort);
-  const arrow = dir === "ascending" ? "↑" : "↓";
-  const options = MOBILE_SORT_FIELDS.map(
-    ([field, getLabel]) =>
-      `<option value="${field}"${field === activeField ? " selected" : ""}>${escapeHtml(getLabel())}</option>`
-  ).join("");
-  return (
-    `<div class="mobile-sort-bar" data-mobile-sort-bar="true">` +
-    `<label>${escapeHtml(copy.SORT_LABEL)} ` +
-    `<select class="control" id="mobile-sort-select" name="sort" data-mobile-sort-select="true" aria-label="${escapeHtml(copy.SORT_LABEL)}">${options}</select></label>` +
-    `<button type="button" class="icon-button" data-mobile-sort-dir="true" ` +
-    `aria-label="${escapeHtml(copy.SORT_DIRECTION_TOGGLE_LABEL)}" ` +
-    `title="${escapeHtml(copy.SORT_DIRECTION_TOGGLE_LABEL)} (${dir})">${arrow}</button>` +
-    `</div>`
-  );
-}
-
-export function syncMobileSortBar(root, sort = "rank") {
-  const safeSort = sort || "rank";
-  const activeField = safeSort.replace(/^-/, "");
-  const dir = sortDirectionLabel(safeSort);
-  const arrow = dir === "ascending" ? "↑" : "↓";
-  const select = root.querySelector("[data-mobile-sort-select]");
-  if (select && select.value !== activeField) select.value = activeField;
-  const dirBtn = root.querySelector("[data-mobile-sort-dir]");
-  if (dirBtn) {
-    if (dirBtn.textContent !== arrow) dirBtn.textContent = arrow;
-    dirBtn.setAttribute("title", `${copy.SORT_DIRECTION_TOGGLE_LABEL} (${dir})`);
-  }
-}
-
 /**
  * The pager UI: page-size dropdown (20/50/100/500/1000) plus
  * first/previous/next/last controls and a "Page i of N (M rows)"
  * indicator. Shared between the Ranked and Not-ranked lists via the
  * `dataPrefix` param, which namespaces the `data-*` hooks app.js binds to
  * (`pager` for the leaderboard, `notranked-pager` for the not-ranked list).
- * The list has one pager above it and one below it (`bottom: true`), so a
- * reader at the end of a long page can go on without scrolling back up.
+ * The ranked list has the one below it (`bottom: true`). The not-ranked list
+ * has one above it too, with the page-size select.
  */
 export function renderPager(page, pageSize, total, dataPrefix = "pager", { bottom = false } = {}) {
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -364,39 +314,6 @@ export function fillFromReport(template, report) {
     slots[id] = hook(id, values[id]);
   }
   return fill(template, slots);
-}
-
-/**
- * One visible line under the onboarding banner: the headline finding, filled from the report, and a link to the
- * report page. Without a report (the dev API serves none; an export without `--stats` has none) only the link.
- */
-export function renderFindingsLine(report = null) {
-  const finding = fillFromReport(copy.FINDINGS_LINE, report);
-  return (
-    `<p class="onboarding-banner" data-findings-line="true">` +
-    (finding ? `<span data-findings-text="true">${finding}</span> ` : "") +
-    `<a href="${escapeHtml(copy.REPORT_PAGE_HREF)}" class="onboarding-link" data-findings-link="true">${escapeHtml(copy.FINDINGS_LINK_LABEL)}</a>` +
-    `</p>`
-  );
-}
-
-/**
- * A report that arrives after the shell is drawn: puts the finding into the line in place, or, where the line already
- * has it, rewrites only a value that differs. Never rebuilds the shell, so nothing under it moves or loses focus.
- */
-export function syncFindingsLine(root, report) {
-  const line = root.querySelector("[data-findings-line]");
-  const finding = line ? fillFromReport(copy.FINDINGS_LINE, report) : null;
-  if (!finding) return;
-  const text = line.querySelector("[data-findings-text]");
-  if (!text) {
-    line.insertAdjacentHTML("afterbegin", `<span data-findings-text="true">${finding}</span> `);
-    return;
-  }
-  for (const [, id] of String(copy.FINDINGS_LINE).matchAll(SLOT)) {
-    const slot = text.querySelector(`[data-v="${id}"]`);
-    if (slot && slot.textContent !== report.values[id]) slot.textContent = report.values[id];
-  }
 }
 
 //: The lists the home links, in the order the lines print them: ecosystems, then contributor lenses.
@@ -796,7 +713,6 @@ function boardParts(state) {
   // A page of the ranking is paged by plain links to its sibling pages; a fastest-reply list has no pager.
   const pages = rankingPagesLine(state);
   return {
-    showPersonaDelta: state.persona !== "balanced",
     progressAndError:
       `<div class="refetch-progress" data-refetch-progress="true" hidden></div>` +
       `<div class="error-banner" role="alert" data-leaderboard-error="true" hidden></div>`,
@@ -810,15 +726,14 @@ function boardParts(state) {
 export function listRowOpts(state) {
   const route = routeForState(state);
   return {
-    showPersonaDelta: state.persona !== "balanced",
+    onLens: state.persona !== "balanced",
     top: Boolean(route && route.top),
     ranked: state.sort === "rank",
-    noReplyLabel: noReplyColumnLabel(state.report),
   };
 }
 
-function tableOpenTag(extraClass = "") {
-  return `<table class="leaderboard-table${extraClass}" role="table" aria-label="${escapeHtml(copy.NAV_LEADERBOARD)}">`;
+function tableOpenTag() {
+  return `<table class="leaderboard-table" role="table" aria-label="${escapeHtml(copy.NAV_LEADERBOARD)}">`;
 }
 
 function shellSection(header, body, attrs = "") {
@@ -838,15 +753,14 @@ export function renderShell(state, viewport = { isMobile: false }) {
   } else if (leaderboard && listRows(state).length === 0) {
     body = renderEmptyState(counts.gated, counts.unrated, { query: state.query || "", ecosystem: state.ecosystem || "" });
   } else if (leaderboard) {
-    const { showPersonaDelta, progressAndError, bottomPager } = boardParts(state);
-    const labels = { noReply: noReplyColumnLabel(state.report) };
+    const { progressAndError, bottomPager } = boardParts(state);
     body = viewport.isMobile
       ? progressAndError +
         `<div class="leaderboard-cards" data-leaderboard-cards="true"></div>` +
         bottomPager
       : progressAndError +
         tableOpenTag() +
-        `<thead>${renderColumnHeader(state.sort, showPersonaDelta, labels)}</thead>` +
+        `<thead>${renderColumnHeader(state.sort)}</thead>` +
         `<tbody data-leaderboard-tbody="true"></tbody>` +
         `</table>` +
         bottomPager;
@@ -861,7 +775,7 @@ export function renderShell(state, viewport = { isMobile: false }) {
 //
 // web/prerender.mjs draws it into `/`; the app takes it over (`adoptPrerenderedBoard`) with nothing redrawn. The page
 // cannot know the reader's width, so the board holds both layouts the app draws, the table (from 768px) and the cards
-// with their sort bar (below), and the stylesheet hides the one the width does not use. Every row, card and spacer is
+// (below), and the stylesheet hides the one the width does not use. Every row, card and spacer is
 // what components/table.js's DOM builders make for the same data (attributes in the order they set them, `data-key`
 // last, as `patchRows` adds it), so the app finds each node in place and patches it rather than building another.
 
@@ -913,16 +827,16 @@ export function renderPrerenderedBoard(state) {
   if (!leaderboard || !Array.isArray(leaderboard.rows) || rows.length === 0) {
     throw new Error("the prerendered board needs a page of rows");
   }
-  const { showPersonaDelta, progressAndError, bottomPager } = boardParts(state);
+  const { progressAndError, bottomPager } = boardParts(state);
   const rowOpts = listRowOpts(state);
   const optsAt = (i) => ({ previousRow: i > 0 ? rows[i - 1] : null, ...rowOpts, selected: false });
   const tableSpacer = (name) =>
-    `<tr data-key="${name}" aria-hidden="true" ${SPACER_STYLE}><td colspan="${columnCount(showPersonaDelta)}"></td></tr>`;
+    `<tr data-key="${name}" aria-hidden="true" ${SPACER_STYLE}><td colspan="${COLUMN_COUNT}"></td></tr>`;
   const cardSpacer = (name) => `<div data-key="${name}" aria-hidden="true" ${SPACER_STYLE}></div>`;
   const body =
     progressAndError +
-    tableOpenTag(copy.hasAuditedStars(rows) ? "" : " stars-unaudited") +
-    `<thead>${renderColumnHeader(state.sort, showPersonaDelta, { noReply: rowOpts.noReplyLabel })}</thead>` +
+    tableOpenTag() +
+    `<thead>${renderColumnHeader(state.sort)}</thead>` +
     `<tbody data-leaderboard-tbody="true">` +
     tableSpacer("__spacer-top__") +
     rows.map((row, i) => renderRowHtml(row, optsAt(i))).join("") +
@@ -1042,7 +956,6 @@ function rowOptsOf(rows, { selectedRepoKey, ...list }) {
 export function patchTableBody(tbody, doc, rows, range, opts) {
   const optsAt = rowOptsOf(rows, opts);
   const { start, end } = range;
-  const colCount = columnCount(opts.showPersonaDelta);
   const topHeight = start * ROW_HEIGHT_PX;
   const bottomHeight = Math.max(0, rows.length - end) * ROW_HEIGHT_PX;
 
@@ -1060,7 +973,7 @@ export function patchTableBody(tbody, doc, rows, range, opts) {
     (item) =>
       item.kind === "row"
         ? createRowElement(doc, item.row, optsAt(item))
-        : createSpacerElement(doc, `__${item.kind}__`, colCount, item.height),
+        : createSpacerElement(doc, `__${item.kind}__`, COLUMN_COUNT, item.height),
     (node, item) => {
       if (item.kind !== "row") {
         updateSpacerElement(node, item.height);
@@ -1099,5 +1012,3 @@ export function patchCardBody(container, doc, rows, range, opts) {
     }
   );
 }
-
-export { renderCardList };

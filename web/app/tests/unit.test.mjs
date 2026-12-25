@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import vm from "node:vm";
 
-import { decidingTieLevel, renderColumnHeader, sortColumnLabel } from "../components/table.js";
+import { renderColumnHeader } from "../components/table.js";
 import { KEY_ACTIONS, actionForKeyEvent } from "../components/keymap.js";
 import { renderCoverageBadge, renderQuadrant } from "../components/badge.js";
 import { renderBrand } from "../components/brand.js";
@@ -36,7 +36,7 @@ import {
   repoToLoadFromState,
 } from "../state.js";
 import * as copy from "../copy.js";
-import { renderShell as leaderboardRenderShell, syncPager, scrollDeltaToReveal, renderMobileSortBar, personaVisibleForState } from "../views/leaderboard.js";
+import { renderShell as leaderboardRenderShell, syncPager, scrollDeltaToReveal, personaVisibleForState } from "../views/leaderboard.js";
 import { renderShell as notRankedRenderShell, flattenGroups as notRankedFlatten, renderPageRows as notRankedPageRows } from "../views/notranked.js";
 import { renderReport, renderShell as reportRenderShell, shellShape as reportShellShape, axisFor } from "../views/report.js";
 import { fill as fillTemplate } from "../components/fill.js";
@@ -76,24 +76,6 @@ test("methodText: a sampled value says so, any other method prints as recorded (
   assert.equal(copy.methodText(undefined), "");
 });
 
-test("decidingTieLevel: level 1 (composite differs — not a genuine tie)", () => {
-  const a = { porchlamp: 90.11, coverage: 0.9, p_responsiveness: 80, friction: 20, leverage: 70, owner: "a", name: "a" };
-  const b = { porchlamp: 88.5, coverage: 0.9, p_responsiveness: 80, friction: 20, leverage: 70, owner: "b", name: "b" };
-  assert.equal(decidingTieLevel(a, b), 1);
-});
-
-test("decidingTieLevel: level 2 (tied on composite, differ on coverage)", () => {
-  const a = { porchlamp: 90.11, coverage: 0.97, p_responsiveness: 80, friction: 20, leverage: 70, owner: "a", name: "a" };
-  const b = { porchlamp: 90.11, coverage: 0.81, p_responsiveness: 80, friction: 20, leverage: 70, owner: "b", name: "b" };
-  assert.equal(decidingTieLevel(a, b), 2);
-});
-
-test("decidingTieLevel: level 8 (tied through every client-visible level, owner/name is the fallback)", () => {
-  const a = { porchlamp: 77.0, coverage: 0.9, p_responsiveness: 80, friction: 20, leverage: 70, owner: "aaa", name: "deep" };
-  const b = { porchlamp: 77.0, coverage: 0.9, p_responsiveness: 80, friction: 20, leverage: 70, owner: "zzz", name: "deep" };
-  assert.equal(decidingTieLevel(a, b), 8);
-});
-
 // -------------------------------------------------------------------- 06 §5
 test("keymap: every documented key in copy.KEYMAP_ENTRIES has a matching KEY_ACTIONS entry", () => {
   // copy.KEYMAP_ENTRIES is the user-facing overlay list; KEY_ACTIONS is the
@@ -104,7 +86,6 @@ test("keymap: every documented key in copy.KEYMAP_ENTRIES has a matching KEY_ACT
   assert.ok(handledKeys.has("j") && handledKeys.has("k"));
   assert.ok(handledKeys.has("enter"));
   assert.ok(handledKeys.has("escape"));
-  assert.ok(handledKeys.has("p"));
   assert.ok(handledKeys.has("t"));
   assert.ok(handledKeys.has("?"));
 
@@ -219,13 +200,6 @@ test("reduce: SET_PARAMS never touches leaderboard data; LEADERBOARD_OK replaces
   assert.equal(state.leaderboard, payload);
   assert.equal(state.leaderboardLoading, false);
   assert.equal(state.leaderboardRefetching, false);
-});
-
-test("reduce: SET_PAGE_SIZE can jump to a recomputed page in the same action", () => {
-  let state = { ...defaultState(), page: 5, pageSize: 20 };
-  state = reduce(state, { type: "SET_PAGE_SIZE", pageSize: 100, page: 1 });
-  assert.equal(state.pageSize, 100);
-  assert.equal(state.page, 1);
 });
 
 // ------------------------------------------------------- theme (theme-init.js)
@@ -1020,14 +994,6 @@ test("a capped tier pill explains itself; an uncapped one carries no explanation
   const uncapped = renderTierCell("A", "S");
   assert.equal(uncapped, `<span class="tier-pill">A</span>`);
   assert.match(copy.TIER_CAPPED_EXPLANATION, /not how good the score is/);
-});
-
-test("hasAuditedStars: the Audited stars column shows only when a row on screen has a value", () => {
-  assert.equal(copy.hasAuditedStars([]), false);
-  assert.equal(copy.hasAuditedStars(undefined), false);
-  assert.equal(copy.hasAuditedStars([{ stars_audited: null }, { stars_audited: undefined }]), false);
-  assert.equal(copy.hasAuditedStars([{ stars_audited: null }, { stars_audited: 0 }]), true, "0 is an audit result, not a missing one");
-  assert.equal(copy.hasAuditedStars([{ stars_audited: 16282 }]), true);
 });
 
 test("index.html carries absolute link-preview tags and the preview image exists", () => {
@@ -2283,11 +2249,11 @@ test("repoLinkHtml: under a lens, a row with no balanced rank is plain text; els
 });
 
 test("rows and cards on a lens link only the projects that have a page", () => {
-  const lens = { showPersonaDelta: true };
+  const lens = { onLens: true };
   const cell = (row, opts) => rowCells(row, opts).cells.find((c) => c.key === "repository").html;
   assert.ok(!cell(LENS_ROW_WITHOUT_BALANCED_RANK, lens).includes("<a"));
   assert.ok(cell(LENS_ROW_WITH_BALANCED_RANK, lens).includes("<a"));
-  assert.ok(cell(LENS_ROW_WITHOUT_BALANCED_RANK, { showPersonaDelta: false }).includes("<a"));
+  assert.ok(cell(LENS_ROW_WITHOUT_BALANCED_RANK, { onLens: false }).includes("<a"));
   assert.ok(!renderCard(LENS_ROW_WITHOUT_BALANCED_RANK, lens).includes('href="/projects/'));
   assert.ok(renderCard(LENS_ROW_WITH_BALANCED_RANK, lens).includes('href="/projects/freecad/freecad/"'));
 });
@@ -2618,7 +2584,7 @@ test("routes: every primary nav link is a view's address, opened in place, with 
   assert.ok(!/role="tab"|aria-selected/.test(lb), "no tab roles left on links");
 });
 
-test("header: the brand links home, the search is a form to the rankings, and the app's selects show where the view reads them", () => {
+test("header: the brand links home, the search is a form to the rankings, and the language select shows where the view reads it", () => {
   const snapshot = { snapshot_id: "2026-10-17", benchmark_version: "2.0.0-rc1" };
   const page = renderHeader({ snapshot });
   assert.ok(page.startsWith('<a class="brand-link" href="/" aria-label="Porchlamp">'), page.slice(0, 80));
@@ -2633,8 +2599,8 @@ test("header: the brand links home, the search is a form to the rankings, and th
     const header = renderAppHeader(view, snapshot);
     const shown = headerControlsFor(view);
     const hidden = (group) => new RegExp(`data-header-${group}-group="true"[^>]* hidden>`).test(header);
-    assert.equal(hidden("persona"), !shown.persona, `${view}: persona`);
-    assert.equal(hidden("eco"), !shown.ecosystem, `${view}: ecosystem`);
+    assert.equal(hidden("eco"), !shown.ecosystem, `${view}: the language`);
+    assert.equal((header.match(/<select/g) || []).length, 1, `${view}: and no other select`);
     assert.equal(hidden("search"), false, `${view}: the search is on every view`);
   }
 });
@@ -3466,8 +3432,6 @@ import {
   renderCardHtml,
   adoptPrerenderedBoard,
   prerenderedBoardKey,
-  renderFindingsLine,
-  syncFindingsLine,
   renderBrowseLinks,
   RANKING_PAGE_SIZE,
   patchTableBody,
@@ -3620,18 +3584,17 @@ const homeState = (extra = {}) => ({
 });
 const DESKTOP = { isMobile: false, scrollTop: 0, height: 900 };
 const PHONE = { isMobile: true, scrollTop: 0, height: 812 };
-const rowOptsAt = (rows, i, ranked = false) => ({ previousRow: i > 0 ? rows[i - 1] : null, showPersonaDelta: false, selected: false, ranked });
+const rowOptsAt = (rows, i, ranked = false) => ({ previousRow: i > 0 ? rows[i - 1] : null, onLens: false, selected: false, ranked });
 
 /** What app.js patchLeaderboardBody does to the body, for the layout `viewport` draws. */
 function patchHomeBody(main, doc, state, viewport) {
   const rows = state.leaderboard.rows;
-  const opts = { showPersonaDelta: state.persona !== "balanced", selectedRepoKey: null };
+  const opts = { onLens: state.persona !== "balanced", selectedRepoKey: null };
   if (viewport.isMobile) {
     const range = computeVisibleRange(viewport.scrollTop, viewport.height, rows.length, 8, CARD_HEIGHT_PX);
     patchCardBody(main.querySelector("[data-leaderboard-cards]"), doc, rows, range, opts);
   } else {
     const tbody = main.querySelector("[data-leaderboard-tbody]");
-    tbody.parentNode.classList.toggle("stars-unaudited", !copy.hasAuditedStars(rows));
     patchTableBody(tbody, doc, rows, computeVisibleRange(viewport.scrollTop, viewport.height, rows.length), opts);
   }
 }
@@ -3726,7 +3689,7 @@ test("home: a board that shows another state is left as it is and not adopted, s
   assert.match(take, /prerenderedBoardKey\(main\) !== requestSignature\(state\)\) \{\s*prerendered = null;/, "a different key gives the page up at once");
   assert.ok(take.indexOf("adoptPrerenderedBoard(main, state, viewport)") < take.indexOf("main.innerHTML = renderShell(state, viewport)"), "adopt first, else the shell");
   assert.match(take, /\(!state\.leaderboard && !state\.leaderboardError\)[\s\S]*\(!state\.snapshot && !state\.snapshotError\)[\s\S]*\(!state\.report && !state\.reportError\)/, "waits for the page, the snapshot and the report");
-  assert.match(app, /if \(prerendered\) return;\n    syncSortHeaders\(state\);/, "no patching of a page not yet taken over");
+  assert.match(app, /if \(prerendered\) return;\n    syncTabCounts\(state\);/, "no patching of a page not yet taken over");
 });
 
 test("home: the ranked page is what the prerender draws, marked for the app", () => {
@@ -3750,10 +3713,8 @@ test("home: the Finding paragraph is filled from report.json as hooks and left o
   }
 });
 
-test("home: no digit is typed into the findings line or the Finding template", () => {
-  // The findings line states the current report's finding in words; "1 in {one_in}" is the Finding's own wording, and
-  // every other digit would be a number typed by hand.
-  assert.doesNotMatch(copy.FINDINGS_LINE, /\d/, "FINDINGS_LINE");
+test("home: no digit is typed into the Finding template", () => {
+  // "1 in {one_in}" is the Finding's own wording, and every other digit would be a number typed by hand.
   assert.equal((copy.WHY_FINDING_TEMPLATE.match(/\b1 in \{one_in\}/g) || []).length, 1, "WHY_FINDING_TEMPLATE");
   assert.doesNotMatch(copy.WHY_FINDING_TEMPLATE.replace(/\b1 in \{one_in\}/, ""), /\d/, "WHY_FINDING_TEMPLATE");
   assert.ok(copy.WHY_PARAGRAPHS.includes(copy.WHY_FINDING_TEMPLATE), "the paragraph is the template");
@@ -3819,8 +3780,8 @@ test("home: under the board's class the stylesheet shows the table from 768px an
     "below 768px the table is hidden"
   );
   assert.ok(
-    compact.includes("@media (min-width: 768px) { .prerendered-board .leaderboard-cards, .prerendered-board .mobile-sort-bar { display: none; } }"),
-    "from 768px the cards and their sort bar are hidden"
+    compact.includes("@media (min-width: 768px) { .prerendered-board .leaderboard-cards { display: none; } }"),
+    "from 768px the cards are hidden"
   );
   const outside = compact.replace(/@media \([^)]*\) \{ (?:[^{}]*\{[^{}]*\} ?)+\}/g, "");
   assert.ok(!outside.includes("prerendered-board"), "no rule of the board's class applies at every width");
@@ -4003,7 +3964,7 @@ test("lists: every list shows the number it is ordered by, and a project without
   const few = { ...row, no_reply_14d_share: null, no_reply_14d_n: 7 };
   assert.equal(said("/", few)[1], "No number: too few pull requests counted");
   // the table marks the column its rows are ordered by, and only that one
-  const marked = (address) => [...renderColumnHeader(atAddress(address).sort).matchAll(/data-col="([a-z_]+)" class="is-active" aria-sort="([a-z]+)"/g)].map((m) => m.slice(1));
+  const marked = (address) => [...renderColumnHeader(atAddress(address).sort).matchAll(/data-col="([a-z_]+)" aria-sort="([a-z]+)"/g)].map((m) => m.slice(1));
   assert.deepEqual([marked("/"), marked("/go/fastest-replies/"), marked("/rankings/1/")], [[["answered", "descending"]], [["first_reply", "ascending"]], []]);
 });
 
@@ -4115,7 +4076,7 @@ const LIST_COPY = [
   "HOME_BROWSE_SUMMARY", "HOME_BROWSE_RANKING_LABEL", "HOME_BROWSE_FIRST_TIMERS_LABEL", "HOME_BROWSE_FASTEST_LABEL", "HOME_BROWSE_FASTEST_ALL",
   "LIST_RANKINGS_HEADING", "LIST_INTRO_RANKINGS", "LIST_INTRO_ECOSYSTEM", "LIST_INTRO_ECOSYSTEM_REPORT", "LIST_INTRO_LENS",
   "LIST_INTRO_FIRST_TIMERS", "LIST_INTRO_ECOSYSTEM_FIRST_TIMERS", "LIST_INTRO_FIRST_TIMER_GATE", "LIST_INTRO_WEIGHS", "LIST_WEIGHT_ITEM", "LIST_AND", "LIST_INTRO_FASTEST",
-  "LIST_INTRO_FASTEST_ECOSYSTEM", "LIST_INTRO_FASTEST_SAMPLE", "LIST_CAVEAT_FASTEST", "COLUMN_FIRST_REPLY", "COLUMN_NO_REPLY",
+  "LIST_INTRO_FASTEST_ECOSYSTEM", "LIST_INTRO_FASTEST_SAMPLE", "LIST_CAVEAT_FASTEST", "COLUMN_FIRST_REPLY",
   "REPLY_SAMPLE_TEXT", "LENS_PHRASES", "NUMBER_WORDS",
   // the not-ranked lists by reason (PR 2)
   "NOT_RANKED_LIST_NAMES", "NOT_RANKED_LIST_PAGE_OF", "NOT_RANKED_LIST_REASONS", "NOT_RANKED_LIST_COUNT", "NOT_RANKED_LIST_TEST",
@@ -4208,7 +4169,6 @@ test("lists: the app adopts a list's board for the list's state, drops it for an
           patchCardBody(el.querySelector("[data-leaderboard-cards]"), doc, rows, computeVisibleRange(0, viewport.height, rows.length, 8, CARD_HEIGHT_PX), opts);
         } else {
           const tbody = el.querySelector("[data-leaderboard-tbody]");
-          tbody.parentNode.classList.toggle("stars-unaudited", !copy.hasAuditedStars(rows));
           patchTableBody(tbody, doc, rows, computeVisibleRange(0, viewport.height, rows.length), opts);
         }
       };
@@ -4272,15 +4232,14 @@ test("lists: a fastest list's count is the rows it lists, not the projects in sc
   assert.equal(listHooksOf(renderListHead(full))["list.total"], "50", "at most the page: 50, never the 4,402 in scope");
 });
 
-test("lists: a list's page draws its header's lens and ecosystem selects as the app draws them for its state", () => {
-  for (const [address, persona, eco] of [["/rust/", null, "crates"], ["/career/", "career_capital", null], ["/go/first-timers/", "first_timer", "go"]]) {
+test("lists: a list's page draws its header's language select as the app draws it for its state", () => {
+  for (const [address, eco] of [["/rust/", "crates"], ["/career/", null], ["/go/first-timers/", "go"]]) {
     const drawn = chromeFor({ path: `${address.slice(1)}index.html`, view: "ranked", address }, SNAPSHOT_DOC).header;
     const app = { ...defaultState(), ...stateFromLocation(address, "", null) };
     assert.equal(drawn, renderAppHeader(app.tab, SNAPSHOT_DOC, app), `${address}: the prerendered header is the app's, byte for byte`);
     const selected = [...drawn.matchAll(/<option value="([^"]*)" selected>/g)].map((m) => m[1]);
-    assert.deepEqual(selected, [persona, eco].filter(Boolean), `${address}: the state's lens and ecosystem are selected`);
+    assert.deepEqual(selected, [eco].filter(Boolean), `${address}: the state's language is selected`);
     // app.js syncHeaderControls writes a select only when its value differs: these are the values it compares
-    assert.equal(persona || "balanced", app.persona, address);
     assert.equal(eco || "", app.ecosystem, address);
   }
   const home = chromeFor({ path: "index.html", view: "ranked" }, SNAPSHOT_DOC).header;
@@ -4879,10 +4838,8 @@ test("not-ranked lists: the page size printed in the intro and the pages line is
 });
 
 // ---- one escape: every module that writes markup escapes through escape.js ----------------------------------------
-import { renderSuspicionIcon } from "../components/badge.js";
 import { renderKeymapOverlay } from "../components/keymap.js";
 import { renderNotInSnapshot } from "../components/livepanel.js";
-import { renderSparkbarGroup } from "../components/sparkbar.js";
 import { renderChip } from "../components/chrome.js";
 import { hook } from "../components/fill.js";
 import { repoFactsFrom } from "../livecheck.js";
@@ -4898,7 +4855,7 @@ const KEYMAP_ENTRY_WITH_QUOTE = copy.KEYMAP_ENTRIES.find((entry) => entry.action
 //: Each module that escapes, drawing text through its own import of the escape: markup in, entities out.
 const ESCAPING_MODULES = {
   "escape.js": () => escapeHtml(MARKUP),
-  "components/badge.js": () => renderSuspicionIcon([MARKUP]),
+  "components/badge.js": () => renderQuadrant(MARKUP),
   "components/chrome.js": () => renderChip({ kind: "error", endpoint: MARKUP, status: 500, detail: "" }),
   "components/fill.js": () => hook("x", MARKUP),
   "components/keymap.js": () => renderKeymapOverlay(),
@@ -4911,7 +4868,6 @@ const ESCAPING_MODULES = {
     const state = { ...defaultState(), snapshot: { snapshot_id: "2026-10-14" }, liveCheckByKey: { "acme/widget": { status: "done", outcome } } };
     return renderNotInSnapshot(state, "acme/widget");
   },
-  "components/sparkbar.js": () => renderSparkbarGroup([{ id: "responsiveness", label: MARKUP, score: 50, coverage: 1 }]),
   "components/table.js": () => repoLinkHtml({ owner: MARKUP, name: "n" }),
   "views/drawer.js": () => renderDrawer({ ...defaultState(), repo: `${MARKUP}/n`, repoDetailError: { endpoint: "/v1/x", status: 500, detail: "" } }),
   "views/leaderboard.js": () => renderFilteredEmpty(MARKUP, "", "notranked", "ranked"),
@@ -5109,9 +5065,6 @@ test("DEF-09 & DEF-10: semantic table rows/headers have no role=button and non-i
   const headerHtml = renderColumnHeader("answered");
   assert.ok(!/role="button"|tabindex|<button/.test(headerHtml), "no column header is a control");
   assert.match(headerHtml, /aria-sort="descending"/);
-
-  const sparkHtml = renderSparkbarGroup([{ id: "responsiveness", label: "Resp", score: 90, coverage: 1 }]);
-  assert.ok(!sparkHtml.includes('tabindex="0"'), ".sparkbar must not carry tabindex=0");
 
   const tierHtml = renderTierCell("S", "A");
   assert.ok(!tierHtml.includes('tabindex="0"'), ".tier-pill must not carry tabindex=0");

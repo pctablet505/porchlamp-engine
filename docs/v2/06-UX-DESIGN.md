@@ -19,11 +19,11 @@ explains it.
 
 | Id | Principle | Consequence in the UI |
 |---|---|---|
-| **U-1 Every number carries its evidence** | No score, rank or tier is ever shown without its coverage and a one-click path to the parameter-level evidence (value, n, window, source, fetched_at, method). | Coverage badge on every row and card; "Why this score" drawer on every repository; evidence rows link to the envelope path. |
-| **U-2 Gates are visible, never hidden** | Gated (mirror, archived, unlicensed, stale, black hole) and unrated (insufficient evidence, no external workflow) repositories are listed in a dedicated section with a plain-English reason. The default leaderboard shows rated repos only, with the excluded counts always visible. | A "Not ranked (N)" tab beside the leaderboard; reason chips; the count never disappears when filters change. |
-| **U-3 No vanity steering** | Stars, forks and downloads are never sortable and never colour-coded. Audited stars appear once, in the identity strip. | Column headers for vanity fields have no sort affordance; tooltips say "audited, not scored". |
-| **U-4 Persona is a lens, not a different truth** | Switching persona re-projects the same evidence under different weights; the balanced score stays visible; rank deltas are shown; repositories the persona gates out are listed with the gate reason. | Persona switcher in the header; a delta column; a "hidden by this lens (N)" disclosure. |
-| **U-5 Ties are honest** | Rows that tie on the composite share a visible "=" mark; hovering or focusing the rank shows the tie-break level that separated them. | Tie group marker; rank tooltip listing the D-TIE-1 level. |
+| **U-1 Every number carries its evidence** | No score or tier is ever shown without its coverage, and every number has a one-click path to the parameter-level evidence (value, n, window, source, fetched_at, method). | A row shows the share of pull requests answered, or that too few were counted, and opens the project, which holds the coverage and every parameter; evidence rows link to the envelope path. |
+| **U-2 Gates are visible, never hidden** | Gated (mirror, archived, unlicensed, stale, black hole) and unrated (insufficient evidence, no external workflow) repositories are listed in a dedicated section with a plain-English reason. The default leaderboard shows rated repos only, with the excluded counts always visible. | A "Left out, and why (N)" tab beside the list; reason chips; a search shows the left-out projects it matches, each with its number or its reason; the count never disappears when filters change. |
+| **U-3 No vanity steering** | Stars, forks and downloads are never sortable and never colour-coded. Audited stars appear once, in the identity strip. | No list shows them. |
+| **U-4 Persona is a lens, not a different truth** | A persona ranks the same evidence under different weights; repositories it gates out are listed with the gate reason. | A list per persona, at its own address and in its rank order; a "hidden by this lens (N)" disclosure over the projects it leaves out. |
+| **U-5 Ties are honest** | Rows that tie on the composite are marked as tied in every list in rank order; what separates them is published. | A shared background band; the tie-breakers on the Methodology page. |
 | **U-6 Reproducible on every page** | Snapshot id, benchmark version, constants hash and manifest root are shown in the footer of every view and on the Methodology page with the reproduce command. | Footer strip; Methodology page. |
 | **U-7 Never fabricate a state** | Loading, empty, error and partial-data states are explicit and distinct; a partial payload renders what it has and names what is missing. | Skeleton rows on load; empty-state copy that says why; error banner with the failing endpoint; unmeasured cells render as "—" with the reason on focus. |
 | **U-8 Keyboard and screen reader first** | Every interaction has a keyboard path; re-projection announces itself; focus never lands nowhere. | Keymap in §5; `aria-live` region for rank changes; focus management on drawer open/close. |
@@ -31,9 +31,9 @@ explains it.
 ## 2. Information architecture
 
 ```
-Header: brand · snapshot chip (id, version) · persona switcher · ecosystem scope · search (/) · theme toggle
+Header: brand · snapshot chip (id, version) · language scope · search (/) · theme toggle
 Primary tabs: Leaderboard (A) · Methodology (F) · Report · Your pull requests
-Leaderboard has two sub-tabs: Ranked (default) · Not ranked (gated + unrated)
+Leaderboard has two sub-tabs: Listed (default) · Left out, and why (gated + unrated)
 Drawer (C): repository detail, opened from A; URL-addressable
 Footer: lists by language and lens · snapshot id · benchmark version · constants hash · manifest root ·
         Methodology (F) · Report · Data on GitHub · Code on GitHub · Contribute to Porchlamp (CONTRIBUTING.md)
@@ -54,28 +54,32 @@ the specification's scale: the headline is the finding, so it has to stop a read
 
 ### A. Leaderboard (default)
 
-Columns, in order: rank (with "=" tie mark), repository (owner/name, ecosystem
-chip, audited-star size hint), Porchlamp (2 decimals), coverage badge (percentage,
-colour by band: ≥95 full, 80–95 ceiling A, 60–80 ceiling B), tier (with
-ceiling shown as "A (capped)" when the ceiling bound), quadrant glyph+label,
-five pillar mini-bars with per-pillar coverage, persona delta (only when a
-non-balanced persona is active), suspicion flags (icon with reason list).
+The home asks "Will they answer your pull request?" and lists the projects by
+the share of outside pull requests a person answered within 14 days, highest
+first. A project with too few of them to give a share comes last and says so.
 
-Interactions: sort only on rank, Porchlamp, coverage, tier, pillars; search by
-owner/name; ecosystem scope; page size 20 (default)/50/100/500/1000 with next/previous page; row click or Enter opens
-the drawer; J/K move; "=" rows share a subtle background band.
+Columns: repository (owner/name, language chip), the share answered, the median
+first reply; a fastest-reply list adds how many pull requests its median comes
+from. A phone's card holds the name, the language and the share. The pages of
+the ranking (`/rankings/1/` and on) and the personas' lists are in rank order
+and put the rank before the name.
 
-States: loading (skeleton rows, no numbers); empty ("No rated repositories
-match. N gated and M unrated are listed under Not ranked."); error (banner
+Interactions: search by owner/name, a project of exactly that name first, with
+the left-out projects it matches beside the listed ones; language scope; next
+and previous page; row click or Enter opens the drawer; J/K move. No control
+changes the order or the page size; the address can (`sort`, `page_size`).
+
+States: loading (skeleton rows, no numbers); empty (names what was searched and
+offers to clear it); error (banner
 naming the endpoint and status; last good table stays visible, greyed);
-partial (rows render, missing fields show "—" with reason on focus).
+partial (rows render, a missing reply time shows "—").
 
 ### A2. Not ranked
 
 Two groups: Gated (reason chip: mirror / archived / unlicensed / stale /
 black hole / non-software) and Unrated (insufficient evidence with the
 coverage value; no external workflow; off-platform routed). Each row links
-to the drawer, where the gate reason is the first thing shown. Copy for each
+to the drawer, where the share answered or the gate reason is the first thing shown. Copy for each
 reason lives in one map (U-10) and is reused by the drawer.
 
 ### B, D and E. Removed
@@ -93,10 +97,11 @@ balanced figures beside it for the rank deltas. Rule U-11: a custom weight
 vector is labelled "custom" everywhere it is applied and is never called a
 persona.
 
-### C. Repository drawer ("Why this score")
+### C. Repository drawer and page
 
-Order of sections is fixed and reflects D-DEF-2: (1) identity strip and gate
-status (if gated: the reason sentence and nothing else above the fold); (2)
+Order of sections is fixed and reflects D-DEF-2: (1) identity strip and the
+share answered, with how newcomers' pull requests fared, or the reason there is
+no share (on a project's page one fold, "All measurements", holds the rest); (2)
 composite: Porchlamp, coverage, tier with ceiling explanation, quadrant with
 coordinates and their coverages; (3) pillar table: score, coverage, and per
 parameter: value, score, n, window, method, source (envelope path,
@@ -180,12 +185,12 @@ these is an API change (W4-4), never a client-side derivation.
 
 ## 5. Interaction and accessibility standards
 
-- Keymap: `/` search, `J`/`K` rows, `Enter` open, `Esc` close, `P` persona
-  menu, `T` theme, `?` keymap overlay. All documented in the overlay.
+- Keymap: `/` search, `J`/`K` rows, `Enter` open, `Esc` close, `T` theme,
+  `?` keymap overlay. All documented in the overlay.
 - Focus: visible focus ring on every control; drawer traps focus while open
   and restores it on close; skip link to main content.
 - Announcements: an `aria-live="polite"` region announces "Re-projected under
-  <persona>: N rows moved" and "Sorted by <column>".
+  <persona>: N rows moved".
 - Contrast: WCAG 2.1 AA for text and 3:1 for graphics in both themes; tokens
   in `web/app/styles/tokens.css`; a test computes contrast from the token
   values.
@@ -199,7 +204,7 @@ these is an API change (W4-4), never a client-side derivation.
   (bootstrap, router), `state.js` (single store with subscribe, URL sync),
   `api.js` (fetch wrappers with typed errors), `views/{leaderboard,
   notranked, drawer, methodology}.js`,
-  `components/{table,badge,sparkbar,radar,keymap}.js`,
+  `components/{table,badge,radar,keymap}.js`,
   `copy.js` (every user-facing sentence, including the gate/unrated reason
   map U-10), `styles/{tokens,base,components,views}.css`.
 - Rendering: functions from state to DOM string per view, subtree
@@ -248,6 +253,8 @@ replace the "subtree replacement" sentence in §6:
   scrolling back up; any page change scrolls the top of the list back under
   the sticky header. The Not-ranked list on the static site is the whole
   list (the API's cut at `max_rows` does not apply: `fetchNotRankedFull`).
+  (Amended 2026-12-25.) The listed projects have only the pager below them, so
+  the first project stands on a phone's first screen.
 - **U-14 Instant local interactions.** Sort, search and ecosystem filter run
   client-side over the loaded rows with a visible response under 50 ms
   (search debounced ≤ 100 ms). A persona switch is a fetch: the current table
@@ -280,13 +287,12 @@ replace the "subtree replacement" sentence in §6:
 
 ## 8. Acceptance checklist for W4-5 (each item is a test)
 
-1. Every row shows coverage; a row with C < 0.95 shows its ceiling.
-2. Gated and unrated counts are visible on the ranked tab and match the
-   Not-ranked tab.
-3. Vanity columns have no sort affordance.
-4. Persona switch: balanced Porchlamp stays visible, deltas appear, hidden count
-   matches `persona_gates`.
-5. Tie rows carry "=" and the rank tooltip names the deciding level.
+1. Every row shows the share answered, or that too few were counted.
+2. The count of left-out projects stands beside the list and matches the list
+   of them.
+3. No list shows a vanity column.
+4. A persona's hidden count matches `persona_gates`.
+5. Tied rows share a band in a list in rank order.
 6. Footer shows snapshot id, version, constants hash, manifest root.
 7. All four states render for the leaderboard and the drawer from
    fixtures.

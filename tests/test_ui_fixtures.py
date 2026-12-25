@@ -443,34 +443,3 @@ class TestMethodologyContract:
         h = doc["constants_hash"]
         assert len(h) >= 32
         assert all(c in "0123456789abcdef" for c in h), "constants_hash must be real hex, not a placeholder"
-
-
-class TestDecidingTieLevelParity:
-    """Parity test for web/app/components/table.js::decidingTieLevel with D-TIE-1."""
-
-    @staticmethod
-    def deciding_tie_level(a: dict, b: dict) -> int:
-        def round2(v):
-            return None if v is None else round(v, 2)
-        levels = [
-            (1, round2(a.get("porchlamp")), round2(b.get("porchlamp"))),
-            (2, a.get("coverage"), b.get("coverage")),
-            (3, a.get("p_responsiveness"), b.get("p_responsiveness")),
-            (4, a.get("friction"), b.get("friction")),
-            (5, a.get("leverage"), b.get("leverage")),
-        ]
-        for level, va, vb in levels:
-            na = float("-inf") if va is None else va
-            nb = float("-inf") if vb is None else vb
-            if na != nb:
-                return level
-        return 8
-
-    def test_deciding_tie_level_composite_rounding_parity(self) -> None:
-        table_js = (Path(__file__).resolve().parent.parent / "web" / "app" / "components" / "table.js").read_text()
-        assert "Math.round" in table_js
-        assert "round2(a.porchlamp)" in table_js
-
-        a = {"porchlamp": 90.114, "coverage": 0.95, "p_responsiveness": 80, "friction": 20, "leverage": 70, "owner": "a", "name": "a"}
-        b = {"porchlamp": 90.111, "coverage": 0.85, "p_responsiveness": 80, "friction": 20, "leverage": 70, "owner": "b", "name": "b"}
-        assert self.deciding_tie_level(a, b) == 2
