@@ -101,17 +101,12 @@ export function fetchLeaderboard(params = {}) {
   return getJson(endpoint);
 }
 
-export function fetchNotRanked(params = {}) {
-  return getJson(`/v1/porchlamp/not-ranked${toQueryString(params)}`);
-}
-
 /**
- * The not-ranked list the page pages and filters on the client. Against the API this is `fetchNotRanked`, whose
- * answer is cut at the endpoint's limit and says so (`truncated`); the static build (web/static/api.js) has the
- * whole list and returns it.
+ * The not-ranked list the page pages and filters on the client. The API cuts its answer at the endpoint's limit and
+ * says so (`truncated`); the static build (web/static/api.js) has the whole list and returns it.
  */
 export function fetchNotRankedFull(params = {}) {
-  return fetchNotRanked(params);
+  return getJson(`/v1/porchlamp/not-ranked${toQueryString(params)}`);
 }
 
 export function fetchEvidence(owner, name) {
@@ -136,14 +131,6 @@ export function fetchSnapshot() {
 }
 
 export { DEFAULT_TIMEOUT_MS };
-
-/**
- * Screen B (Matrix): `GET /v1/porchlamp/matrix` -> `MatrixResponse`
- * (`porchlamp.serve.contract.MatrixResponse`).
- */
-export function fetchMatrix() {
-  return getJson("/v1/porchlamp/matrix");
-}
 
 /**
  * Screen F (Methodology): `GET /v1/porchlamp/methodology` ->
@@ -199,45 +186,4 @@ export function fetchHubs() {
  */
 export function fetchIssues() {
   return Promise.resolve({ ok: true, data: null });
-}
-
-/**
- * Screen D (Configure weights): `POST /v1/porchlamp/reproject` with a
- * five-pillar weight vector (`ReprojectRequest`) -> `ReprojectResponse`.
- * Shares `getJson`'s timeout/typed-error contract (U-15) via a small POST
- * variant rather than a second, drifting error-handling path.
- */
-export async function postReproject(weights, { page, page_size, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
-  const endpoint = `/v1/porchlamp/reproject${toQueryString({ page, page_size })}`;
-  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-  let response;
-  try {
-    response = await fetch(endpoint, {
-      method: "POST",
-      headers: { Accept: "application/json", "Content-Type": "application/json" },
-      body: JSON.stringify(weights),
-      signal: controller ? controller.signal : undefined,
-    });
-  } catch (networkError) {
-    const timedOut = networkError && networkError.name === "AbortError";
-    return { ok: false, error: new ApiError(endpoint, timedOut ? "timeout" : 0, networkError.message) };
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
-  if (!response.ok) {
-    const detail = await extractErrorDetail(response);
-    return { ok: false, error: new ApiError(endpoint, response.status, detail, detail) };
-  }
-  const contentType = response.headers.get("content-type") || "";
-  if (!JSON_CONTENT_TYPE_RE.test(contentType)) {
-    const detail = `expected application/json, got ${contentType || "(no content-type)"}`;
-    return { ok: false, error: new ApiError(endpoint, response.status, detail, detail) };
-  }
-  try {
-    const data = await response.json();
-    return { ok: true, data };
-  } catch (parseError) {
-    return { ok: false, error: new ApiError(endpoint, response.status, parseError.message, parseError.message) };
-  }
 }

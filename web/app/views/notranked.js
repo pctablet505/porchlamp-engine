@@ -164,7 +164,7 @@ export function renderShell(state) {
     headerHtml +
     tabsHtml +
     `<div class="error-banner" role="alert" data-notranked-error="true" hidden></div>` +
-    (notRanked.truncated ? `<p class="matrix-caption">${escapeHtml(copy.NOT_RANKED_TRUNCATED)}</p>` : "") +
+    (notRanked.truncated ? `<p class="list-note">${escapeHtml(copy.NOT_RANKED_TRUNCATED)}</p>` : "") +
     renderReasonListsLine(state) +
     pager +
     `<div data-notranked-rows="true"></div>` +

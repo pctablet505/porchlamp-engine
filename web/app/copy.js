@@ -457,17 +457,11 @@ export const KEYMAP_TITLE = "Keyboard shortcuts";
 export const KEYMAP_CLOSE_LABEL = "Close";
 export const KEYMAP_ENTRIES = Object.freeze([
   { keys: "/", action: "Focus search" },
-  { keys: "J / K", action: "Move to next / previous row or marker" },
-  { keys: "Enter", action: "Open the selected row's or marker's drawer" },
+  { keys: "J / K", action: "Move to next / previous row" },
+  { keys: "Enter", action: "Open the selected row's drawer" },
   { keys: "Esc", action: "Close the drawer or an overlay" },
   { keys: "] / [", action: "Next / previous page" },
-  { keys: "1 – 4", action: "Toggle a matrix quadrant (Sweet Spot / Crucible / Nursery / Graveyard)" },
-  { keys: "R", action: "Reset the matrix zoom/pan view" },
-  { keys: "↑ ↓ ← →", action: "On the matrix: move focus to the nearest marker in that direction" },
   { keys: "L", action: "Go to Leaderboard" },
-  { keys: "B", action: "Go to Platform Matrix" },
-  { keys: "C", action: "Go to Compare" },
-  { keys: "W", action: "Go to Configure weights" },
   { keys: "M", action: "Go to Methodology" },
   { keys: "P", action: "Open the persona menu" },
   { keys: "T", action: "Toggle light/dark theme" },
@@ -481,7 +475,6 @@ export const DRAWER_SECTION_COMPOSITE = "Composite";
 export const DRAWER_SECTION_PERSONAS = "Persona view";
 export const DRAWER_SECTION_INTEGRITY = "Integrity";
 export const DRAWER_CLOSE_LABEL = "Close";
-export const DRAWER_COMPARE_LABEL = "Compare";
 /** The link from a ranked project's side panel to its own page (the same address, loaded as a page). */
 export const DRAWER_PAGE_LABEL = "Full page →";
 export const DRAWER_NO_EVIDENCE_TEXT = "No detailed evidence telemetry recorded for this repository.";
@@ -751,6 +744,9 @@ export const NOT_FOUND_HEADING = "Page not found";
 export function notFoundText(path) {
   return `Porchlamp has no page at ${path}.`;
 }
+/** At the address of an old comparison (`/compare/?cmp=…`): the projects it named follow, as links. */
+export const COMPARED_HEADING = "This page is gone";
+export const COMPARED_TEXT = "It compared projects side by side. Each one has its own page:";
 export const NOT_FOUND_SEARCH_LABEL = "Search the ranked projects";
 export const NOT_FOUND_SEARCH_BUTTON = "Search";
 export const NOT_FOUND_HOME_LINK = "See the rankings";
@@ -795,235 +791,13 @@ export function apiErrorAnnouncement(endpoint, status) {
 }
 
 // --------------------------------------------------------------------- //
-// Primary navigation (06 §2 — "Primary tabs: Leaderboard (A) ·
-// Matrix (B) · Compare (E) · Configure weights (D) · Methodology (F)").
-// Distinct from TAB_RANKED/TAB_NOT_RANKED above, which are the
+// Primary navigation. Distinct from TAB_RANKED/TAB_NOT_RANKED above, which are the
 // Leaderboard screen's own Ranked/Not-ranked SUB-tabs.
 // --------------------------------------------------------------------- //
 export const PRIMARY_NAV_LEADERBOARD = "Leaderboard";
-export const PRIMARY_NAV_MATRIX = "Matrix";
-export const PRIMARY_NAV_COMPARE = "Compare";
-export const PRIMARY_NAV_CONFIGURE = "Configure weights";
 export const PRIMARY_NAV_METHODOLOGY = "Methodology";
 export const PRIMARY_NAV_LOOKUP = "Your pull requests";
 export const PRIMARY_NAV_LABEL = "Primary";
-
-// --------------------------------------------------------------------- //
-// Screen B: Matrix
-// --------------------------------------------------------------------- //
-export const MATRIX_HEADING = "Matrix";
-export const MATRIX_AXIS_X_LABEL = "Friction";
-export const MATRIX_AXIS_Y_LABEL = "Leverage";
-export function matrixSvgAriaLabel(xLabel, yLabel) {
-  return `${xLabel}/${yLabel} matrix`;
-}
-export const MATRIX_LOADING_TEXT = "Loading the matrix…";
-export const MATRIX_EMPTY_TEXT = "No rated repositories to plot.";
-export function matrixErrorText(endpoint, status, detail) {
-  const base = `Could not load the matrix from ${endpoint} (status ${status}).`;
-  return detail ? `${base} ${appendSentence(detail)}` : base;
-}
-export function matrixExcludedCaption(excludedCount) {
-  return `${excludedCount} ${excludedCount === 1 ? "repository is" : "repositories are"} not ranked and not plotted.`;
-}
-
-// The caption SENTENCE is composed here, not on the wire (06 §6: "every
-// sentence in copy.js") — the API carries
-// `axis_partial_count`/`axis_partial_share` numbers, never prose.
-// `axisName` is "leverage"/"friction"; `entry` is one
-// `MatrixResponse.axis_coverage` value (`{pillar, axis_partial_count,
-// axis_partial_share}`) or `undefined`/`null` (no caption needed).
-export function matrixAxisCoverageCaption(axisName, entry) {
-  if (!entry) return null;
-  const pillarLabel = PILLAR_NAMES[entry.pillar] || entry.pillar;
-  const pct = Math.round(entry.axis_partial_share * 100);
-  return `${axisName} computed without ${pillarLabel} for ${pct}% of plotted repositories.`;
-}
-export const MATRIX_UNAUDITED_STARS_NOTE =
-  "Marker size is audited stars, radius 4\u201312px on a square-root scale; repositories with no audited-star figure are drawn at a default 6px marker (unaudited).";
-export const MATRIX_NO_STARS_NOTE = "Every dot is the same size: no project in this snapshot has an audited star count.";
-// The axes are core/matrix.py's D-MAT-1: leverage = 0.50 criticality + 0.30 rigor + 0.20 governance; friction =
-// 0.50 (100 - responsiveness) + 0.30 (100 - governance) + 0.20 (100 - accessibility); the split is 50 on both.
-export const MATRIX_HOW_TO_READ =
-  "Each dot is a ranked project: select one to see why it scored as it did, or use the arrow keys to move between neighbouring dots. Leverage rises with criticality, rigor and governance. Friction rises when responses are slow, governance is weak and newcomers get little help. Both axes split at 50.";
-export const MATRIX_STAGE_LABEL = "Use the arrow keys to move between projects and Enter to open one.";
-export const QUADRANT_DESCRIPTIONS = Object.freeze({
-  "Sweet Spot": "High leverage, low friction",
-  Crucible: "High leverage, high friction",
-  Nursery: "Low leverage, low friction",
-  Graveyard: "Low leverage, high friction",
-});
-export const MATRIX_RESET_VIEW_LABEL = "Reset view";
-export const MATRIX_ZOOM_IN_LABEL = "Zoom in";
-export const MATRIX_ZOOM_OUT_LABEL = "Zoom out";
-export function matrixQuadrantToggleLabel(quadrantName) {
-  return `Toggle ${quadrantName}`;
-}
-export const MATRIX_OPEN_HINT = "Press Enter to view why this score";
-export const MATRIX_SPOTLIGHT_HEADING = "Quadrant breakdown & top repositories";
-// The quadrant buttons are toggles (aria-pressed), exactly like the legend chips and keys 1-4: they show or hide.
-export const MATRIX_SPOTLIGHT_SUBTITLE =
-  "Select a quadrant to show or hide it on the plot, or pick a repository to see why it scored as it did.";
-// Worded only from the D-MAT-1 axes above (leverage: criticality, rigor, governance; friction: slow responses,
-// weak governance, little newcomer help) -- no claim the formula does not make.
-export const MATRIX_QUADRANT_GUIDANCE = Object.freeze({
-  "Sweet Spot":
-    "Critical, rigorous projects that also respond quickly and help newcomers: an outside contribution here is likely to be answered and to matter.",
-  Crucible:
-    "High-leverage projects where slow responses, weak governance or little help for newcomers make an outside contribution harder to land.",
-  Nursery:
-    "Lower-leverage projects that respond quickly and help newcomers: a gentle place for a first contribution.",
-  Graveyard:
-    "Lower-leverage projects where responses are slow, governance is weak or newcomers get little help.",
-});
-export const MATRIX_TOP_REPOS_LABEL = "Highest Porchlamp score";
-export const MATRIX_QUADRANT_EMPTY = "No repositories in this quadrant match the current filter.";
-export function matrixQuadrantCountText(count, total) {
-  const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-  return `${count} ${count === 1 ? "repo" : "repos"} · ${pct}%`;
-}
-export function matrixPlottedCountText(visibleCount, totalRated) {
-  if (visibleCount === totalRated) {
-    return `${totalRated} rated ${totalRated === 1 ? "repository" : "repositories"} plotted`;
-  }
-  return `Showing ${visibleCount} of ${totalRated} rated ${totalRated === 1 ? "repository" : "repositories"}`;
-}
-
-// --------------------------------------------------------------------- //
-// Screen D: Configure weights
-// --------------------------------------------------------------------- //
-export const CONFIGURE_HEADING = "Configure weights";
-// U-11: a custom weight vector is labelled "custom" everywhere it is
-// applied and is NEVER called a persona.
-export const CONFIGURE_CUSTOM_LABEL = "Custom";
-export const CONFIGURE_LOCK_LABEL = "Lock";
-const CONFIGURE_SUM_LABEL = "Sum"; // private: only configureSumText needs the literal
-export function configureSumText(sum) {
-  return `${CONFIGURE_SUM_LABEL}: ${(sum * 100).toFixed(0)}%`;
-}
-export const CONFIGURE_PRESETS_LABEL = "Start from a persona preset";
-export const CONFIGURE_DELTA_HEADING = "Rank deltas vs balanced";
-export const CONFIGURE_DELTA_EMPTY = "No re-projection yet — adjust a slider to see rank deltas.";
-export const CONFIGURE_TOP_MOVERS_UP = "Top movers up";
-export const CONFIGURE_TOP_MOVERS_DOWN = "Top movers down";
-export function configureDeltaText(row) {
-  if (row.balanced_rank === null || row.balanced_rank === undefined) {
-    return `• ${row.owner}/${row.name}: new → ${row.rank}`;
-  }
-  const delta = row.balanced_rank - row.rank;
-  const sign = delta > 0 ? "▲" : delta < 0 ? "▼" : "•";
-  return `${sign} ${row.owner}/${row.name}: ${row.balanced_rank} → ${row.rank}`;
-}
-export const CONFIGURE_LOADING_TEXT = "Re-projecting…";
-export const CONFIGURE_EMPTY_TEXT = "No repositories are rated under this weight vector.";
-export function configureErrorText(endpoint, status, detail) {
-  const base = `Could not reproject from ${endpoint} (status ${status}).`;
-  return detail ? `${base} ${appendSentence(detail)}` : base;
-}
-export const CONFIGURE_RETRY_LABEL = "Retry";
-
-// --------------------------------------------------------------------- //
-// Screen E: Compare
-// --------------------------------------------------------------------- //
-export const COMPARE_HEADING = "Compare";
-export const COMPARE_SEARCH_PLACEHOLDER = "Add a repository (owner/repo)…";
-export const COMPARE_SEARCH_LABEL = "Search repositories to compare";
-export const COMPARE_ADD_LABEL = "Add to comparison";
-export const COMPARE_REMOVE_LABEL = "Remove from comparison";
-export const COMPARE_CLEAR_ALL_LABEL = "Clear all";
-export const COMPARE_EMPTY_TEXT = "Add 2 to 4 repositories to compare them side by side.";
-export const COMPARE_MIN_TEXT = "Add at least one more repository (2 minimum).";
-export const COMPARE_MAX_TEXT = "You can compare up to 4 repositories at a time.";
-export const COMPARE_LOADING_TEXT = "Loading comparison…";
-export function compareErrorText(endpoint, status, detail) {
-  const base = `Could not load a compared repository from ${endpoint} (status ${status}).`;
-  return detail ? `${base} ${appendSentence(detail)}` : base;
-}
-export const COMPARE_BETTER_MARK = "★";
-export function compareBetterTitle(paramLabel) {
-  return `Better ${paramLabel}`;
-}
-export function compareEvidenceSourceTitle(source, fetchedAt) {
-  if (!source) return missingValueReason();
-  return fetchedAt ? `${source} (fetched ${fetchedAt})` : source;
-}
-export const COMPARE_VERDICT_HEADING = "Verdict";
-export function compareVerdictText(winnerKey, measuredCount, totalParams) {
-  return `Based on ${measuredCount} of ${totalParams} parameters measured on every compared repository, ${winnerKey} leads.`;
-}
-export function compareVerdictTieText(measuredCount, totalParams) {
-  return `Based on ${measuredCount} of ${totalParams} parameters measured on every compared repository, the comparison is tied.`;
-}
-export function compareVerdictNoDataText() {
-  return "No parameter is measured on every compared repository — a verdict cannot be computed.";
-}
-/** A compared repository with NO measured parameter (e.g. a gated one) is left out of the verdict, by name. */
-export function compareExcludedReposText(repoKeys) {
-  const names =
-    repoKeys.length <= 2 ? repoKeys.join(" and ") : `${repoKeys.slice(0, -1).join(", ")} and ${repoKeys[repoKeys.length - 1]}`;
-  return repoKeys.length === 1
-    ? `${names} has no measured parameters in this snapshot, so the verdict leaves it out.`
-    : `${names} have no measured parameters in this snapshot, so the verdict leaves them out.`;
-}
-export function compareSubsetVerdictText(winnerKey, measuredCount, totalParams, subsetCount) {
-  return `Based on ${measuredCount} of ${totalParams} parameters measured on the other ${subsetCount} repositories, ${winnerKey} leads.`;
-}
-export function compareSubsetTieText(measuredCount, totalParams, subsetCount) {
-  return `Based on ${measuredCount} of ${totalParams} parameters measured on the other ${subsetCount} repositories, the comparison is tied.`;
-}
-export function compareUnmeasuredNote(paramLabels) {
-  if (paramLabels.length === 0) return "";
-  return `Not compared (unmeasured on at least one repository): ${paramLabels.join(", ")}.`;
-}
-export const COMPARE_ROW_IDENTITY = "Repository";
-export const COMPARE_ROW_GATE_STATUS = "Gate status";
-export const COMPARE_ROW_COMPOSITE = "Score";
-export const COMPARE_ROW_COVERAGE = "Coverage";
-export const COMPARE_RATED_STATUS = "Rated";
-export const COMPARE_UNMEASURED_LABEL = "Unmeasured";
-export const COMPARE_PRESETS_HEADING = "Quick-start comparisons";
-export const COMPARE_PRESETS_SUBTITLE =
-  "Load a set of well-known projects to compare, or search above to build your own.";
-// Examples only: each description says what the projects ARE, never how they rank, which quadrant they sit in or
-// whether they are gated. Those are per-snapshot facts the comparison itself shows; a hard-coded "top-ranked" or
-// "black hole" label goes false on the next snapshot. Every repository here is in the 2026-10-14 universe.
-export const COMPARE_PRESETS = Object.freeze([
-  {
-    id: "rust_foundations",
-    label: "Rust foundations",
-    description: "The Rust compiler, the Tokio async runtime and the PyO3 Python bindings.",
-    repos: ["rust-lang/rust", "tokio-rs/tokio", "PyO3/pyo3"],
-  },
-  {
-    id: "python_data",
-    label: "Python data stack",
-    description: "Array computing, DataFrames and machine learning: NumPy, pandas and scikit-learn.",
-    repos: ["numpy/numpy", "pandas-dev/pandas", "scikit-learn/scikit-learn"],
-  },
-  {
-    id: "web_frameworks",
-    label: "JavaScript web frameworks",
-    description: "Next.js, Vue and Svelte, side by side.",
-    repos: ["vercel/next.js", "vuejs/core", "sveltejs/svelte"],
-  },
-]);
-export const COMPARE_SUGGESTIONS_HEADING = "Or add one of these";
-export const COMPARE_SUGGESTIONS = Object.freeze([
-  "tokio-rs/tokio",
-  "scikit-learn/scikit-learn",
-  "kubernetes/kubernetes",
-  "vercel/next.js",
-  "prometheus/prometheus",
-  "astral-sh/uv",
-]);
-export const COMPARE_CARDS_HEADING = "Side-by-side summary";
-export const COMPARE_WINS_LABEL = "Parameter wins";
-export function compareWinScoreText(wins, totalMeasured) {
-  return `${wins} / ${totalMeasured} won`;
-}
-export const COMPARE_DIRECTION_HIGHER = "↑ higher is better";
-export const COMPARE_DIRECTION_LOWER = "↓ lower is better";
-export const COMPARE_DIRECTION_ENUM = "categorical rubric";
 
 // --------------------------------------------------------------------- //
 // Screen F: Methodology and snapshot
@@ -1506,7 +1280,6 @@ export const PROJECT_PILLARS_CAPTION = "Score out of 100, and how much of the pi
 export const PROJECT_PARAMETERS_HEADING = "The measured parameters";
 export const PROJECT_KEY_FACTS_CAPTION = "Key facts";
 export const PROJECT_CRUMB_LABEL = "Breadcrumb";
-export const PROJECT_COMPARE_HREF = "/compare/?cmp=";
 
 /** Table column heads of the view. The rank and coverage heads are COLUMN_RANK and COLUMN_COVERAGE. */
 export const PROJECT_COLUMNS = Object.freeze({

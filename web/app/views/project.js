@@ -256,11 +256,6 @@ function headBlock(rec, mode, opts, ranked) {
   const key = `${d.owner}/${d.name}`;
   const tag = headings(mode).title;
   const github = `<a class="btn btn-secondary drawer-github-link" href="${e(copy.drawerGithubUrl(d.owner, d.name))}" target="_blank" rel="noopener noreferrer">${e(copy.DRAWER_GITHUB_LABEL)}</a>`;
-  // The page's Compare is a link that works before any script runs; the panel's is the app's button.
-  const compare =
-    mode === "page"
-      ? `<a class="btn btn-secondary drawer-compare-btn" href="${e(copy.PROJECT_COMPARE_HREF + encodeURIComponent(key))}" rel="nofollow">${e(copy.DRAWER_COMPARE_LABEL)}</a>`
-      : `<button type="button" class="btn btn-secondary drawer-compare-btn" data-drawer-compare="${e(key)}">${e(copy.DRAWER_COMPARE_LABEL)}</button>`;
   const close = mode === "panel" ? `<button type="button" class="icon-button" data-drawer-close="true">${e(copy.DRAWER_CLOSE_LABEL)}</button>` : "";
   const pageLink =
     mode === "panel" && opts.pageHref
@@ -290,7 +285,7 @@ function headBlock(rec, mode, opts, ranked) {
     `<${tag} id="${mode === "page" ? "project-title" : "drawer-title"}" class="project-title"><span class="repo-owner">${e(d.owner)}/</span>${e(d.name)}</${tag}>` +
     `<p class="project-meta">${ecosystemChip(d.ecosystem)}${pageLink}</p>` +
     `</div>` +
-    `<div class="drawer-actions">${github}${compare}${close}</div>` +
+    `<div class="drawer-actions">${github}${close}</div>` +
     `</div>` +
     number +
     (lede || answer ? `<div class="project-intro">${lede}${answer}</div>` : "")
@@ -827,7 +822,7 @@ function similarBlock(rec, mode) {
 
 /**
  * renderProject(record, opts) -> the markup of one project (see the options at the top of this file).
- *  page:  h1, breadcrumb and lede; every section a plain open card, readable without script; Compare is a link.
+ *  page:  h1, breadcrumb and lede; every section a plain open card, readable without script.
  *  panel: h2 inside the drawer dialog; Close, and "Full page →" when the caller gives `pageHref`.
  * The layout follows the view's own width (a CSS container), so the 520 px panel and a phone get the same stacked rows.
  */

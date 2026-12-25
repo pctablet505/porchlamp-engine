@@ -24,9 +24,8 @@ export { deriveTierCeiling };
  * `state.repoDetailByKey` — the result of `GET /v1/porchlamp/repos/{o}/{n}`
  * (`app.js::loadRepoDetail`, called by `openRepo` regardless of which
  * screen opened it) — so the drawer's content is identical from every
- * entry point. Matrix's own point list, a Compare chip's cache and the
- * paginated leaderboard's CURRENT PAGE are only partial views of a repo's
- * data and are never consulted here.
+ * entry point. The paginated leaderboard's CURRENT PAGE is only a partial
+ * view of a repo's data and is never consulted here.
  */
 export function findRow(state, owner, name) {
   const key = `${owner}/${name}`;
@@ -167,9 +166,8 @@ export function renderDrawer(state, opts = {}) {
   // `found` IS the flat `RepoDetailResponse` -- `kind` is derived under the
   // active persona lens (`classifyKindForLens`), and `row` projects the lens's
   // composite score/coverage/tier when a non-balanced lens is active on a tab
-  // that exposes the persona selector (`ranked`, `notranked`, `compare`).
-  const lensActiveOnTab =
-    !state.tab || state.tab === "ranked" || state.tab === "notranked" || state.tab === "compare";
+  // that exposes the persona selector (`ranked`, `notranked`).
+  const lensActiveOnTab = !state.tab || state.tab === "ranked" || state.tab === "notranked";
   const activePersona = lensActiveOnTab ? state.persona : "balanced";
   const kind = classifyKindForLens(found, activePersona);
   const row = projectRowForLens(found, activePersona);

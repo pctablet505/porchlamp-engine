@@ -20,8 +20,7 @@
  * users who have not chosen explicitly, and under [data-theme] so the
  * in-app toggle (T) wins in both directions. (CSS light-dark() would read
  * the same, but it leaves every themed colour unset in browsers before
- * 2024, and the matrix canvas reads the quadrant tokens as plain colours
- * through getComputedStyle.) --text-muted in both themes is tuned to
+ * 2024.) --text-muted in both themes is tuned to
  * clear WCAG AA 4.5:1 against every surface token, including the lightest
  * (elevated) one — the spec's own muted value fails that on measurement,
  * see tests/test_ui_contrast.py.

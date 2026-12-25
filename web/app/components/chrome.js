@@ -14,16 +14,13 @@ import { renderBrand } from "./brand.js";
 import { hook } from "./fill.js";
 import { escapeHtml } from "../escape.js";
 import { routeById, routePath } from "../routes.js";
-import { PERSONA_PRESET_WEIGHTS, hrefFor } from "../state.js";
+import { VALID_PERSONAS, hrefFor } from "../state.js";
 
 /** The primary nav's entries, in order (routes.js ids): each view's own, then the current report and the lookup, pages
  *  of their own the app does not draw. */
 export const NAV = Object.freeze(
   [
     { id: "ranked", label: () => copy.PRIMARY_NAV_LEADERBOARD },
-    { id: "matrix", label: () => copy.PRIMARY_NAV_MATRIX },
-    { id: "compare", label: () => copy.PRIMARY_NAV_COMPARE },
-    { id: "configure", label: () => copy.PRIMARY_NAV_CONFIGURE },
     { id: "methodology", label: () => copy.PRIMARY_NAV_METHODOLOGY },
     { id: "first-pull-requests", label: () => copy.FOOTER_REPORT_LABEL },
     { id: "lookup", label: () => copy.PRIMARY_NAV_LOOKUP },
@@ -56,13 +53,12 @@ export function renderNav(current, state = null) {
   return `<div class="primary-tabs">${links}</div>`;
 }
 
-//: Which of the header's controls a view shows: the lens where the list or the comparison reads it, the ecosystem
-//: where the view filters by it, and the search everywhere but Compare, whose own search box adds a repository.
+//: Which of the header's selects a view shows: the lens and the ecosystem, on the two lists that read them. The search
+//: is on every view.
 export function headerControlsFor(view) {
   return {
-    persona: view === "ranked" || view === "notranked" || view === "compare",
-    ecosystem: view === "ranked" || view === "notranked" || view === "matrix" || view === "configure",
-    search: view !== "compare",
+    persona: view === "ranked" || view === "notranked",
+    ecosystem: view === "ranked" || view === "notranked",
   };
 }
 
@@ -77,8 +73,7 @@ export function renderHeaderFilters(view, state = null) {
   const persona = state && state.persona !== "balanced" ? state.persona : null;
   const ecosystem = state && state.ecosystem ? state.ecosystem : null;
   const picked = (value, chosen) => (value === chosen ? " selected" : "");
-  const lenses = Object.keys(PERSONA_PRESET_WEIGHTS)
-    .map((lens) => `<option value="${escapeHtml(lens)}"${picked(lens, persona)}>${escapeHtml(copy.PERSONA_NAMES[lens])}</option>`)
+  const lenses = VALID_PERSONAS.map((lens) => `<option value="${escapeHtml(lens)}"${picked(lens, persona)}>${escapeHtml(copy.PERSONA_NAMES[lens])}</option>`)
     .join("");
   const ecosystems = copy.ECOSYSTEMS.map(
     ([value, label]) => `<option value="${escapeHtml(value)}"${picked(value, ecosystem)}>${escapeHtml(label)}</option>`
