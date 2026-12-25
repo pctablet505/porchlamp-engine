@@ -2773,10 +2773,6 @@
   overflow-wrap: anywhere;
 }
 
-.project-view .drawer-kicker {
-  margin: 0;
-}
-
 .project-title {
   margin: 0;
   font-size: var(--text-h1);

@@ -3945,6 +3945,10 @@ test("project: a page without the number says why in its place, and never shows 
       "Answered within two weeks", "Too few to tell", "Fewer than ten pull requests from outside the project could be counted for this.",
     ], mode);
   }
+  // A count that failed says the same: none could be counted, and the page is not left without an answer.
+  const failed = structuredClone(few);
+  Object.assign(failed.evidence.find((e) => e.param_id === "gr14_ghost_rate"), { value: null, n: 0, unmeasured_reason: "collector_failure" });
+  assert.ok(projectHtml(failed, "page").split("<details")[0].includes("Too few to tell"));
   // The panel opens before its evidence has loaded: it says nothing yet, not "too few".
   assert.ok(!projectHtml({ ...few, evidence: undefined }, "panel").includes("Too few to tell"));
   // An unanswered project's reason is its number; one left out for another reason has the reason in the open instead.
@@ -4632,7 +4636,7 @@ test("lists: every list shows the number it is ordered by, and a project without
   }
   assert.deepEqual(said("/fastest-replies/"), [`${name}${chip}`, "22 minutes to a first reply · 88% answered", `${name}${chip}`]);
   const few = { ...row, no_reply_14d_share: null, no_reply_14d_n: 7 };
-  assert.equal(said("/", few)[1], "No number: too few pull requests to tell");
+  assert.equal(said("/", few)[1], "No number: too few pull requests counted");
   // the table marks the column its rows are ordered by, and only that one
   const marked = (address) => [...renderColumnHeader(atAddress(address).sort).matchAll(/data-col="([a-z_]+)" class="is-active" aria-sort="([a-z]+)"/g)].map((m) => m.slice(1));
   assert.deepEqual([marked("/"), marked("/go/fastest-replies/"), marked("/rankings/1/")], [[["answered", "descending"]], [["first_reply", "ascending"]], []]);
@@ -4819,7 +4823,9 @@ const listPageState = (address, board) =>
   atAddress(address, { leaderboard: listBoard(LIST_ROWS, board), snapshot: SNAPSHOT_DOC, report: REPORT_EXAMPLE, methodology: METHODOLOGY_DOC });
 
 test("lists: the app adopts a list's board for the list's state, drops it for another, and patches it into renderShell's DOM", () => {
-  for (const [address, board] of [["/rust/", { total: 474 }], ["/fastest-replies/", { total: 4402 }], ["/rankings/2/", { total: 4402, page: 2, page_size: 100 }]]) {
+  for (const [address, board] of [
+    ["/rust/", { total: 474 }], ["/first-timers/", { total: 2690 }], ["/fastest-replies/", { total: 4402 }], ["/rankings/2/", { total: 4402, page: 2, page_size: 100 }],
+  ]) {
     const state = listPageState(address, board);
     for (const viewport of [DESKTOP, PHONE]) {
       const doc = new FakeDocument();
@@ -4842,10 +4848,12 @@ test("lists: the app adopts a list's board for the list's state, drops it for an
         }
       };
       const before = [...(viewport.isMobile ? drawn.querySelector("[data-leaderboard-cards]") : drawn.querySelector("[data-leaderboard-tbody]")).children];
+      const asExported = new Map(before.filter((node) => node.dataset.owner).map((node) => [node, dumpNode(node)]));
       patch(drawn);
       patch(drawn);
       const after = [...(viewport.isMobile ? drawn.querySelector("[data-leaderboard-cards]") : drawn.querySelector("[data-leaderboard-tbody]")).children];
       assert.ok(after.every((node) => before.includes(node)), `${address}: no row replaced`);
+      for (const node of after.filter((n) => n.dataset.owner)) assert.equal(dumpNode(node), asExported.get(node), `${address}: a row says what the exported page said`);
       const fresh = parseHtml(doc, renderShell(state, viewport));
       patch(fresh);
       patch(fresh);

@@ -25,7 +25,7 @@ export const CARD_ANSWERED_SHORT = "answered";
 export const CARD_FIRST_REPLY = "to a first reply";
 /** In place of the share, where there is none: {reason} is CARD_TOO_FEW or a not-ranked project's reason. */
 export const CARD_NO_NUMBER = "No number: {reason}";
-export const CARD_TOO_FEW = "too few pull requests to tell";
+export const CARD_TOO_FEW = "too few pull requests counted";
 export const NAV_NOT_RANKED = "Not ranked";
 
 export const TAB_RANKED = "Listed";
@@ -480,7 +480,6 @@ export const KEYMAP_ENTRIES = Object.freeze([
   { keys: "?", action: "Open this keyboard shortcuts overlay" },
 ]);
 
-export const DRAWER_TITLE = "Why this score";
 // A project that was disqualified before scoring (GATED) has no score, tier or quadrant, so its page and panel
 // draw the reason sentence and no Composite (views/project.js).
 export const DRAWER_SECTION_COMPOSITE = "Composite";

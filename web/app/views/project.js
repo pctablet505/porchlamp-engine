@@ -289,7 +289,7 @@ function headBlock(rec, mode, opts, ranked) {
   const ghost = byParam("gr14_ghost_rate") || (bh ? { value: bh.unanswered_share, n: bh.population_n } : null);
   const numberHead = `<div class="project-number" id="first-reply"><p class="project-number-label">${e(copy.PROJECT_NUMBER_LABEL)}</p>`;
   // The number people can quote: the share of outside pull requests answered within 14 days, first on every page. A
-  // ranked project with too few of them says that instead; one that is not ranked has its reason (bannerBlock).
+  // ranked project with too few of them, or none counted, says that instead; one that is not ranked has its reason (bannerBlock).
   const number = measuredRow(ghost)
     ? numberHead +
       `<p class="project-number-value">${hook("number.answered", answeredPercent(ghost.value))}</p>` +
@@ -300,7 +300,7 @@ function headBlock(rec, mode, opts, ranked) {
         ? `<p class="project-number-text">${newcomersLine(fresh)}</p>`
         : "") +
       `</div>`
-    : ranked && ghost && ghost.unmeasured_reason === "insufficient_n"
+    : ranked && ghost
       ? numberHead +
         `<p class="project-number-value">${e(copy.PROJECT_NUMBER_NONE)}</p>` +
         `<p class="project-number-text">${e(copy.PROJECT_NUMBER_NONE_TEXT)}</p></div>`
@@ -309,7 +309,6 @@ function headBlock(rec, mode, opts, ranked) {
     crumb +
     `<div class="project-head">` +
     `<div class="project-identity">` +
-    (mode === "panel" ? `<p class="drawer-kicker">${e(copy.DRAWER_TITLE)}</p>` : "") +
     `<${tag} id="${mode === "page" ? "project-title" : "drawer-title"}" class="project-title"><span class="repo-owner">${e(d.owner)}/</span>${e(d.name)}</${tag}>` +
     `<p class="project-meta">${ecosystemChip(d.ecosystem)}${pageLink}</p>` +
     `</div>` +

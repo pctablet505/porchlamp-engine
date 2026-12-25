@@ -1478,14 +1478,6 @@ input.control::placeholder {
   margin: 0 0 var(--space-2xs);
 }
 
-.drawer-kicker {
-  font-size: var(--text-caption);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-muted);
-  margin: 0 0 var(--space-2xs);
-}
-
 /* `.cell-numeric` breaks anywhere (views.css) so a digit run or digest never
  * overflows a cell. The drawer also puts the class on four PARAGRAPHS of
  * spaced text (pillar summary, Porchlamp line, hash, snapshot id), where break-all

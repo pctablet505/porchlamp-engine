@@ -1029,14 +1029,20 @@ export function shellShape(state, viewport = { isMobile: false }) {
   return "none";
 }
 
+/** What each row of a page is drawn with: the list's own options (`listRowOpts`), the row above it and whether it is
+ *  the one selected. */
+function rowOptsOf(rows, { selectedRepoKey, ...list }) {
+  return ({ row, index }) => ({ ...list, previousRow: index > 0 ? rows[index - 1] : null, selected: selectedRepoKey === rowKey(row) });
+}
+
 /**
  * Patches the persistent `<tbody>` in place for a windowed slice of `rows`.
  * Never touches the shell, the scroll container, or unrelated rows.
  */
 export function patchTableBody(tbody, doc, rows, range, opts) {
-  const { showPersonaDelta, selectedRepoKey, top = false } = opts;
+  const optsAt = rowOptsOf(rows, opts);
   const { start, end } = range;
-  const colCount = columnCount(showPersonaDelta);
+  const colCount = columnCount(opts.showPersonaDelta);
   const topHeight = start * ROW_HEIGHT_PX;
   const bottomHeight = Math.max(0, rows.length - end) * ROW_HEIGHT_PX;
 
@@ -1053,32 +1059,21 @@ export function patchTableBody(tbody, doc, rows, range, opts) {
     (item) => (item.kind === "row" ? rowKey(item.row) : `__${item.kind}__`),
     (item) =>
       item.kind === "row"
-        ? createRowElement(doc, item.row, {
-            previousRow: item.index > 0 ? rows[item.index - 1] : null,
-            showPersonaDelta,
-            top,
-            selected: selectedRepoKey === rowKey(item.row),
-          })
+        ? createRowElement(doc, item.row, optsAt(item))
         : createSpacerElement(doc, `__${item.kind}__`, colCount, item.height),
     (node, item) => {
       if (item.kind !== "row") {
         updateSpacerElement(node, item.height);
         return;
       }
-      const previousRow = item.index > 0 ? rows[item.index - 1] : null;
-      updateRowElement(node, item.row, {
-        previousRow,
-        showPersonaDelta,
-        top,
-        selected: selectedRepoKey === rowKey(item.row),
-      });
+      updateRowElement(node, item.row, optsAt(item));
     }
   );
 }
 
 /** Same windowed keyed-patch as `patchTableBody`, for the < 768px card list. */
 export function patchCardBody(container, doc, rows, range, opts) {
-  const { showPersonaDelta, selectedRepoKey, top = false, noReplyLabel = null } = opts;
+  const optsAt = rowOptsOf(rows, opts);
   const { start, end } = range;
   const topHeight = start * CARD_HEIGHT_PX;
   const bottomHeight = Math.max(0, rows.length - end) * CARD_HEIGHT_PX;
@@ -1093,27 +1088,14 @@ export function patchCardBody(container, doc, rows, range, opts) {
     (item) => (item.kind === "row" ? rowKey(item.row) : `__${item.kind}__`),
     (item) =>
       item.kind === "row"
-        ? createCardElement(doc, item.row, {
-            previousRow: item.index > 0 ? rows[item.index - 1] : null,
-            showPersonaDelta,
-            top,
-            noReplyLabel,
-            selected: selectedRepoKey === rowKey(item.row),
-          })
+        ? createCardElement(doc, item.row, optsAt(item))
         : createCardSpacerElement(doc, `__${item.kind}__`),
     (node, item) => {
       if (item.kind !== "row") {
         updateCardSpacerElement(node, item.height);
         return;
       }
-      const previousRow = item.index > 0 ? rows[item.index - 1] : null;
-      updateCardElement(node, item.row, {
-        previousRow,
-        showPersonaDelta,
-        top,
-        noReplyLabel,
-        selected: selectedRepoKey === rowKey(item.row),
-      });
+      updateCardElement(node, item.row, optsAt(item));
     }
   );
 }
