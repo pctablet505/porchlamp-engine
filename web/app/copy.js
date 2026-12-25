@@ -28,7 +28,7 @@ export const CARD_NO_NUMBER = "No number: {reason}";
 export const CARD_TOO_FEW = "too few pull requests to tell";
 export const NAV_NOT_RANKED = "Not ranked";
 
-export const TAB_RANKED = "In this list";
+export const TAB_RANKED = "Listed";
 export const TAB_NOT_RANKED = "Left out, and why";
 
 export const SEARCH_PLACEHOLDER = "Search owner/repo…";
@@ -317,19 +317,16 @@ function ecosystemLabel(value) {
   return found ? found[1] : value;
 }
 
-/** "No ranked repositories match “q” in go.": says what was searched, so an empty list is never a mystery. */
-export function emptyFilteredText(query, ecosystem, what = "ranked") {
+/** "No listed projects match “q” in Go.": says what was searched, so an empty list is never a mystery. */
+export function emptyFilteredText(query, ecosystem, what = "listed") {
   const q = query ? `\u201c${query}\u201d` : "";
   const eco = ecosystem ? `in ${ecosystemLabel(ecosystem)}` : "";
-  if (q) return `No ${what} repositories match ${q}${eco ? ` ${eco}` : ""}.`;
-  return `No ${what} repositories ${eco}.`;
+  if (q) return `No ${what} projects match ${q}${eco ? ` ${eco}` : ""}.`;
+  return `No ${what} projects ${eco}.`;
 }
 export const CLEAR_FILTERS_LABEL = "Clear filters";
-export function searchNotRankedLabel(query) {
-  return `Search Not ranked for \u201c${query}\u201d`;
-}
 export function searchRankedLabel(query) {
-  return `Search Ranked for \u201c${query}\u201d`;
+  return `Search the listed projects for \u201c${query}\u201d`;
 }
 /** Offered when an empty search is a repository name: opens its drawer, which says whether the snapshot has it. */
 export function lookUpRepoLabel(repoKey) {
@@ -1246,7 +1243,7 @@ export const LIST_INTRO_FASTEST =
 export const LIST_INTRO_FASTEST_ECOSYSTEM =
   "{total} {ecosystem} projects, ordered by the median time to a first human reply to outside pull requests, fastest first.";
 export const LIST_INTRO_FASTEST_SAMPLE =
-  "A median is listed only when it comes from {min_n} or more pull requests; the sample is shown.";
+  "A median is listed only when it comes from {min_n} or more pull requests.";
 export const LIST_CAVEAT_FASTEST =
   "This is one measure, not the Porchlamp score, which weighs {parameters} parameters across {pillars} pillars.";
 /** The leaderboard's two reply columns (components/table.js); without a report the second is PARAM_NAMES's name. */

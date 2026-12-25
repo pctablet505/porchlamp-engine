@@ -151,7 +151,7 @@ export function renderShell(state) {
     const q = (state.query || "").trim();
     const empty =
       q || state.ecosystem
-        ? renderFilteredEmpty(q, state.ecosystem || "", "ranked", "gated or unrated")
+        ? renderFilteredEmpty(q, state.ecosystem || "", "gated or unrated", { searchListed: true })
         : `<div class="empty-state">${escapeHtml(copy.NOT_RANKED_EMPTY)}</div>`;
     return `<section aria-labelledby="notranked-heading">${headerHtml}${tabsHtml}${empty}</section>`;
   }
@@ -470,4 +470,6 @@ export function syncFoundUnranked(root, state, doc) {
   const before = list && (!found.length || exact(found[0]) || (top && !exact(top))) ? list : root.querySelector(".tabs");
   if (box && before && before.nextElementSibling !== box) before.after(box);
   if (box && box.innerHTML !== html) box.innerHTML = html;
+  const none = root.querySelector(".empty-state");
+  if (none) none.hidden = found.length > 0; // something was found: the message that nothing is listed would deny it
 }

@@ -69,27 +69,26 @@ export function renderErrorBanner(error) {
 }
 
 /**
- * An empty list. With no search and no ecosystem filter it is the plain count message; with one it names what was
- * searched and offers the ways out: clear the filters, or look in the other list (`otherList` is "notranked" or
- * "ranked" and picks that button's hook).
+ * An empty list. With no search and no language filter it is the plain count message; with one it names what was
+ * searched and offers to clear it. The projects left out that match a search are shown in its place
+ * (views/notranked.js `syncFoundUnranked`), so it offers no way to look for them.
  */
-export function renderEmptyState(gatedCount, unratedCount, { query = "", ecosystem = "", otherList = "notranked" } = {}) {
+export function renderEmptyState(gatedCount, unratedCount, { query = "", ecosystem = "" } = {}) {
   const q = query.trim();
   if (!q && !ecosystem) return `<div class="empty-state">${escapeHtml(copy.emptyLeaderboardText(gatedCount, unratedCount))}</div>`;
-  return renderFilteredEmpty(q, ecosystem, otherList, otherList === "notranked" ? "ranked" : "gated or unrated");
+  return renderFilteredEmpty(q, ecosystem, "listed");
 }
 
-export function renderFilteredEmpty(query, ecosystem, otherList, what) {
+/** `searchListed`: also offer the same search among the listed projects (the list of those left out does not show them). */
+export function renderFilteredEmpty(query, ecosystem, what, { searchListed = false } = {}) {
   // A search that is a repository name gets one more way out: open its drawer
   // (the generic [data-owner][data-name] click), which shows the record when the
   // snapshot holds it under another list, else offers the opt-in live check.
   const slug = query ? parseRepoSlug(query) : null;
   const actions =
     `<button type="button" class="link-button" data-clear-filters="true">${escapeHtml(copy.CLEAR_FILTERS_LABEL)}</button>` +
-    (query
-      ? `<button type="button" class="link-button" data-search-${otherList}="true">${escapeHtml(
-          otherList === "notranked" ? copy.searchNotRankedLabel(query) : copy.searchRankedLabel(query)
-        )}</button>`
+    (query && searchListed
+      ? `<button type="button" class="link-button" data-search-ranked="true">${escapeHtml(copy.searchRankedLabel(query))}</button>`
       : "") +
     (slug
       ? `<button type="button" class="link-button" data-owner="${escapeHtml(slug.owner)}" data-name="${escapeHtml(slug.name)}">${escapeHtml(
@@ -129,8 +128,7 @@ export function personaVisibleCount(counts, snapshot, persona) {
 
 /**
  * U-4's lens disclosure, in BOTH directions — the one place this is
- * computed (`renderShell` and `app.js::syncCountsStrip` both call it, so
- * they cannot drift apart as they previously did).
+ * computed.
  *
  * Returns `{ hidden: n }` when the lens ranks fewer repos than balanced,
  * `{ extra: n }` when it ranks more, and `null` when the counts agree or
@@ -318,18 +316,18 @@ export function renderPager(page, pageSize, total, dataPrefix = "pager", { botto
 /** The one-time structural shell for a given (loading/error/empty/normal) state. `viewport.isMobile` picks the table vs. card-list shell (06 §5: below 768px the leaderboard is a card list). */
 /**
  * U-4's lens disclosure for a whole app state: `{hidden:n}`, `{extra:n}` or
- * `null`. Thin wrapper over `personaDelta` so the leaderboard shell, the
- * not-ranked shell and `app.js::syncCountsStrip` all read ONE
- * implementation — app.js's comment already claimed the logic was "kept in
- * one place" while in fact holding a second copy that had drifted.
+ * `null` (the not-ranked shell draws it).
  */
 export function personaDeltaForState(state) {
   const counts = state.leaderboard ? state.leaderboard.counts : null;
   return personaDelta(counts, state.snapshot, state.persona);
 }
 
-/** Rows the active lens (and any active ecosystem/query filter) ranks, for a whole app state. */
+/** Rows the active lens (and any active ecosystem/query filter) ranks, for a whole app state; on a fastest-reply list,
+ *  the rows it lists. */
 export function personaVisibleForState(state) {
+  const route = state.leaderboard ? routeForState(state) : null;
+  if (route && route.top) return listRows(state).length;
   if (
     state.leaderboard &&
     typeof state.leaderboard.total === "number" &&
@@ -706,7 +704,8 @@ export function renderHubFindings(state) {
       ? `<a href="${escapeHtml(path)}" class="onboarding-link">${hook(key, name)}</a>`
       : hook(key, name);
   let leadersHtml = "";
-  if (listKind(route) === "fastest") {
+  // The project ranked first is named only over a list that is in rank order.
+  if (routeSort(route) !== "rank") {
     if (entry.fastest_repo) {
       leadersHtml = `<p class="hub-findings-leaders">${fill(copy.HUB_FINDINGS_FASTEST_LEADER, {
         fastest_repo: linkRepo(entry.fastest_repo, entry.fastest_repo_path, "hub.fastest_repo"),

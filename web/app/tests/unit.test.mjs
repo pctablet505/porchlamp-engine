@@ -1064,7 +1064,7 @@ test("leaderboard: personaVisibleCount follows the lens, not the balanced rated 
 
 test("leaderboard: the Ranked tab count matches what the table actually pages", () => {
   const html = renderTabs("ranked", L3GP_COUNTS, personaVisibleCount(L3GP_COUNTS, L3GP_SNAPSHOT, "ai_assisted"));
-  assert.match(html, /In this list <span class="count">303<\/span>/);
+  assert.match(html, /Listed <span class="count">303<\/span>/);
   // The other tab is persona-independent (gate reasons are persona-free).
   assert.match(html, /Left out, and why <span class="count">5661<\/span>/);
 });
@@ -2013,24 +2013,23 @@ test("empty states: a filtered empty Ranked list names the search and offers bot
     leaderboard: { rows: [], total: 0, counts: EMPTY_COUNTS },
   };
   const html = leaderboardRenderShell(state, { isMobile: false });
-  assert.ok(html.includes("No ranked repositories match"), "says what was not found");
+  assert.ok(html.includes("No listed projects match"), "says what was not found");
   assert.ok(html.includes("golang/go"), "names the search");
   assert.ok(html.includes("data-clear-filters"), "a way to clear the filters");
-  assert.ok(html.includes("data-search-notranked"), "a way to look in Not ranked");
+  assert.ok(!html.includes("data-search-notranked"), "no way to a second list: its matches are shown here (syncFoundUnranked)");
 });
 
 test("empty states: with no filter the Ranked empty text stays as it was and offers no buttons", () => {
   const state = { ...defaultState(), tab: "ranked", leaderboard: { rows: [], total: 0, counts: EMPTY_COUNTS } };
   const html = leaderboardRenderShell(state, { isMobile: false });
   assert.ok(html.includes(escapeHtml(copy.emptyLeaderboardText(6279, 1400))));
-  assert.ok(!html.includes("data-clear-filters") && !html.includes("data-search-notranked"));
+  assert.ok(!html.includes("data-clear-filters"));
 });
 
-test("empty states: an ecosystem filter alone offers to clear it but not to search Not ranked", () => {
+test("empty states: a language filter alone offers to clear it", () => {
   const state = { ...defaultState(), tab: "ranked", ecosystem: "systems", leaderboard: { rows: [], total: 0, counts: EMPTY_COUNTS } };
   const html = leaderboardRenderShell(state, { isMobile: false });
   assert.ok(html.includes("data-clear-filters"));
-  assert.ok(!html.includes("data-search-notranked"));
 });
 
 test("not ranked: a cut list says so, an uncut one does not", () => {
@@ -2041,7 +2040,7 @@ test("not ranked: a cut list says so, an uncut one does not", () => {
   assert.ok(!notRankedRenderShell(whole).includes(escapeHtml(copy.NOT_RANKED_TRUNCATED)));
 });
 
-test("not ranked: a search with no match says so and offers to clear it or look in Ranked", () => {
+test("not ranked: a search with no match says so and offers to clear it or search the listed projects", () => {
   const state = {
     ...defaultState(),
     tab: "notranked",
@@ -4690,12 +4689,12 @@ test("lists: each list's heading and intro, with every number a hook, and its de
       { "list.total": "300", "list.min_prs": "5", "list.min_rate": "40", "list.min_issues": "3", "list.weights": "responsiveness 35%, accessibility 30%, governance 15%, criticality 10% and rigor 10%" }, null],
     ["/fastest-replies/", { total: 4402 },
       "Fastest first reply to pull requests",
-      "30 projects, ordered by the median time to a first human reply to outside pull requests, fastest first. A median is listed only when it comes from 10 or more pull requests; the sample is shown.",
+      "30 projects, ordered by the median time to a first human reply to outside pull requests, fastest first. A median is listed only when it comes from 10 or more pull requests.",
       { "list.total": "30", "list.min_n": "10" },
       ["This is one measure, not the Porchlamp score, which weighs 18 parameters across five pillars.", { "list.parameters": "18", "list.pillars": "five" }]],
     ["/java/fastest-replies/", { total: 222 },
       "Fastest first reply to pull requests: Java projects",
-      "30 Java projects, ordered by the median time to a first human reply to outside pull requests, fastest first. A median is listed only when it comes from 10 or more pull requests; the sample is shown.",
+      "30 Java projects, ordered by the median time to a first human reply to outside pull requests, fastest first. A median is listed only when it comes from 10 or more pull requests.",
       { "list.total": "30", "list.min_n": "10" },
       ["This is one measure, not the Porchlamp score, which weighs 18 parameters across five pillars.", { "list.parameters": "18", "list.pillars": "five" }]],
   ];
@@ -5257,6 +5256,58 @@ test("not-ranked tab: it counts the list it opens, the ecosystem's on /rust/, an
   assert.equal(tabCount(renderTabs("ranked", HOME_COUNTS, 1, null)), "", "null draws no number");
 });
 
+test("search: the projects left out that match are shown with their answer or why there is none, the exact name first", () => {
+  const out = (owner, name, over = {}) => ({ owner, name, ecosystem: "pypi", coverage: 1, gate_reason: null, unrated_reason: null, ...over });
+  const notRanked = {
+    ...NR_LIST,
+    gated: [
+      out("acme", "langchain-tools", { gate_reason: "stale" }),
+      out("langchain-ai", "langgraph", { gate_reason: "black_hole", unanswered: 79, counted: 100 }),
+      out("langchain-ai", "langchain", { gate_reason: "black_hole", unanswered: 443, counted: 492 }),
+      ...[1, 2, 3, 4].map((i) => out("many", `langchain-${i}`, { gate_reason: "archived" })),
+    ],
+    unrated: [],
+    persona_hidden: [],
+  };
+  /** What the ranked list's page holds once `syncFoundUnranked` has run: the box's place, its cards, and the empty message. */
+  const shown = (query, rows) => {
+    const tabs = { name: "the tabs", nextElementSibling: null, after(el) { this.nextElementSibling = el; } };
+    const list = rows.length ? { name: "the list", nextElementSibling: null, after(el) { this.nextElementSibling = el; } } : null;
+    const empty = rows.length ? null : { hidden: false };
+    const root = { querySelector: (sel) => ({ ".tabs": tabs, ".leaderboard-cards, .leaderboard-table": list, ".empty-state": empty })[sel] ?? null };
+    const doc = { createElement: () => ({ innerHTML: "", setAttribute() {}, addEventListener() {} }) };
+    nrView.syncFoundUnranked(root, atAddress("/", { query, notRanked, leaderboard: { ...HOME_LEADERBOARD, rows } }), doc);
+    const at = [tabs, list].find((el) => el && el.nextElementSibling);
+    const cards = at ? [...at.nextElementSibling.innerHTML.matchAll(/<div class="leaderboard-card" data-owner="([^"]*)" data-name="([^"]*)"[^>]*><div>(.*?)<\/div><div class="leaderboard-card-replies">(.*?)<\/div><\/div>/g)] : [];
+    return { below: at ? at.name : null, cards: cards.map((m) => [`${m[1]}/${m[2]}`, listTextOf(m[4])]), html: cards.map((m) => m[3]).join(""), empty: empty && !empty.hidden };
+  };
+  const other = { ...LIST_ROWS[0], owner: "langchain-ai", name: "chat-langchain" };
+  const typed = shown("langchain", [other]);
+  assert.equal(typed.below, "the tabs", "the project that was typed comes before the ranked ones that only contain it");
+  assert.deepEqual(typed.cards.slice(0, 3), [
+    ["langchain-ai/langchain", "10% answered within two weeks"],
+    ["acme/langchain-tools", "No number: no recent human activity"],
+    ["langchain-ai/langgraph", "21% answered within two weeks"],
+  ]);
+  assert.equal(typed.cards.length, 5, "a few of them: the second tab lists them all");
+  assert.ok(typed.html.includes('href="/projects/langchain-ai/langchain/"'), "each opens its page");
+  assert.equal(shown("langchain", [{ ...other, name: "langchain" }]).below, "the list", "a ranked project of that name stays first");
+  assert.equal(shown("graph", [other]).below, "the list", "and so do the ranked ones when nothing is of that name");
+  // Nothing ranked matches: the message that nothing is listed shows only when nothing at all was found.
+  assert.equal(shown("langgraph", []).empty, false);
+  assert.deepEqual(shown("zzz", []), { below: null, cards: [], html: "", empty: true });
+});
+
+test("tabs: a fastest list counts the projects it lists, not every project in scope", () => {
+  const listed = (html) => html.match(/Listed <span class="count">([^<]*)<\/span>/)[1];
+  const cut = LIST_ROWS.map((row, i) => (i < 3 ? { ...row, first_reply_hours: i + 1, first_reply_n: 20 } : { ...row, first_reply_hours: null, first_reply_n: 2 }));
+  const fastest = atAddress("/fastest-replies/", { leaderboard: listBoard(cut, { total: 4402 }), methodology: METHODOLOGY_DOC, snapshot: SNAPSHOT_DOC });
+  assert.equal(listed(leaderboardRenderShell(fastest, DESKTOP)), "3");
+  assert.equal(listed(renderPrerenderedBoard(fastest)), "3");
+  const python = atAddress("/python/", { leaderboard: listBoard(LIST_ROWS, { total: 864 }), snapshot: SNAPSHOT_DOC });
+  assert.equal(listed(leaderboardRenderShell(python, DESKTOP)), "864", "any other list counts all its pages");
+});
+
 test("not-ranked lists: the app takes over a list's prerendered page for its own state, and leaves a page of another list alone", () => {
   const state = reasonPageState("/not-ranked/archived/2/");
   const drawn = nrView.renderPrerenderedNotRanked(state);
@@ -5756,7 +5807,7 @@ test("DEF-14: keymap overlay table includes sr-only column headers", () => {
 
 test("DEF-15: form controls carry id/name and adjacent badge/count spans include separating whitespace", () => {
   const tabsHtml = renderTabs("ranked", 1000, 500, defaultState());
-  assert.match(tabsHtml, /In this list <span class="count">/);
+  assert.match(tabsHtml, /Listed <span class="count">/);
   assert.match(tabsHtml, /Left out, and why <span class="count">/);
 
   const quadHtml = renderQuadrant("Sweet Spot");
@@ -5816,9 +5867,10 @@ test("HC-006 & Shields: curated hub summary strip and Shields.io live endpoint b
   assert.ok(html.includes('data-hub-findings="true"'));
   assert.ok(html.includes('data-v="hub.median_reply">5.2 hours</span>'));
   assert.ok(html.includes('Measured Rust projects (<span data-v="hub.measured_reply">412</span>)'));
-  assert.ok(html.includes('href="/projects/rust-lang/cargo/"'));
+  assert.ok(html.includes('href="/projects/dtolnay/serde/"'));
   assert.ok(html.includes('data-v="hub.fastest_repo">dtolnay/serde</span>'));
   assert.ok(html.includes('data-v="hub.fastest_reply">1.2 hours median reply</span>'));
+  assert.ok(!html.includes("Top ranked") && !html.includes("rust-lang/cargo"), "a list that is not in rank order names no project ranked first");
   assert.ok(!html.includes("hub-faq"), "curated hub does not emit repetitive FAQ boilerplate");
   assert.equal(renderListHead({ ...state, query: "serde" }).includes("data-hub-findings"), false, "drops findings under search");
   assert.equal(renderListHead({ ...state, persona: "ai_assisted" }).includes("data-hub-findings"), false, "drops findings when persona changes");

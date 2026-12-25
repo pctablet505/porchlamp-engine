@@ -62,7 +62,6 @@ import {
   syncPager,
   syncMobileSortBar,
   scrollDeltaToReveal,
-  personaDeltaForState,
   personaVisibleForState,
   lastPageWhenPastEnd,
   prerenderedBoardKey,
@@ -354,7 +353,7 @@ export function boot(win = window, doc = document) {
    * bring the top of the list back in under the sticky header, so the new page starts at its first row.
    */
   function revealListTop(selector = ".pager:not(.pager-bottom)") {
-    const anchor = main.querySelector(selector);
+    const anchor = main.querySelector(selector) || main.querySelector(".tabs"); // the ranked list has no pager above it
     if (!anchor || typeof win.scrollTo !== "function") return;
     const headerSticky = header && win.getComputedStyle(header).position === "sticky" ? header.getBoundingClientRect().height : 0;
     const navSticky = primaryNav && win.getComputedStyle(primaryNav).position === "sticky" ? primaryNav.getBoundingClientRect().height : 0;
@@ -383,42 +382,9 @@ export function boot(win = window, doc = document) {
     syncMobileSortBar(main, state.sort);
   }
 
-  function syncCountsStrip(state) {
-    // The lens disclosure is computed by views/leaderboard.js's
-    // personaDeltaForState — the ONE implementation. This block used to
-    // carry its own copy behind a comment claiming the logic was "kept in
-    // one place"; the copy had drifted (it rendered only the `> 0` branch,
-    // so a lens that ranks MORE repos than balanced produced a negative
-    // number and silently rendered nothing). Re-rendering just this small,
-    // bounded element — never an ancestor of a focused control — keeps the
-    // disclosure right across a persona switch or a late-arriving snapshot
-    // without a shell rebuild.
-    const strip = main.querySelector("[data-counts-strip]");
-    if (!strip || !state.leaderboard) return;
-    const delta = personaDeltaForState(state);
-    const legend = strip.querySelector(".corpus-legend") || strip;
-    const hiddenText = delta
-      ? delta.hidden
-        ? copy.personaHiddenDisclosure(delta.hidden)
-        : copy.personaExtraDisclosure(delta.extra)
-      : null;
-    const existingHiddenSpan = strip.querySelector("[data-hidden-count]");
-    if (hiddenText) {
-      if (existingHiddenSpan) {
-        if (existingHiddenSpan.textContent !== hiddenText) existingHiddenSpan.textContent = hiddenText;
-      } else {
-        const span = doc.createElement("span");
-        span.className = "corpus-lens";
-        span.dataset.hiddenCount = "true";
-        span.textContent = hiddenText;
-        legend.appendChild(span);
-      }
-    } else if (existingHiddenSpan) {
-      existingHiddenSpan.remove();
-    }
-
-    // The Ranked tab count is lens-dependent too (it must equal the row
-    // count the pager reports), so it has to be synced here as well.
+  /** The two tabs' counts, for the list now shown: a search, a language or a lens changes both without a new shell. */
+  function syncTabCounts(state) {
+    if (!state.leaderboard) return;
     const rankedCount = personaVisibleForState(state);
     const rankedCountEl = main.querySelector('[data-route-tab="ranked"] .count');
     if (rankedCountEl && typeof rankedCount === "number" && rankedCountEl.textContent !== String(rankedCount)) {
@@ -442,7 +408,7 @@ export function boot(win = window, doc = document) {
     // would otherwise patch the rows away.
     if (prerendered) return;
     syncSortHeaders(state);
-    syncCountsStrip(state);
+    syncTabCounts(state);
     if (state.leaderboard) syncPager(main, state.page, state.pageSize, state.leaderboard.total, "pager");
 
     const noReplyHeader = main.querySelector('.leaderboard-table th[data-col="no_reply_14d"]');
@@ -1823,7 +1789,6 @@ export function boot(win = window, doc = document) {
       if (key) loadCompareRepo(key);
       return;
     }
-    if (evt.target.closest("[data-search-notranked]")) return goToTab("notranked");
     if (evt.target.closest("[data-search-ranked]")) return goToTab("ranked");
     const sortHeader = evt.target.closest("[data-sort-field]");
     if (sortHeader) {
