@@ -10,12 +10,9 @@
 //   - /leaderboard: ecosystem + search filtering and paging over the
 //     persona's full ranked list, in the order the API returns for `sort`
 //     (exported as index lists: the ORDER BY is never re-implemented here);
-//   - /not-ranked: the same filtering, then the endpoint's own truncation
-//     to its first `max_rows` rows and split into groups; and
-//     `fetchNotRankedFull`, the same without the truncation (what the page
-//     uses: it pages and filters the list itself);
-//   - /reproject (custom weights): the one real computation — a port of
-//     porchlamp.store.queries.reproject's SQL over the stored pillar columns.
+//   - /not-ranked: the same filtering, split into groups, without the
+//     endpoint's cut to its first `max_rows` rows (the page pages and filters
+//     the list itself).
 
 import { DATA_VERSION } from "./data-version.js";
 
@@ -216,8 +213,7 @@ async function rankedList(endpoint, persona, sort, snapshot) {
 // -------------------------------------------------------- /not-ranked
 /**
  * The list the page pages and filters on the client: every matching row, split into groups. The API cuts its
- * answer at `max_rows` (`fetchNotRanked`, which scripts/verify_static_export.py pins to the API's own answer);
- * a static site has the whole list in one file, so this one does not cut.
+ * answer at `max_rows`; a static site has the whole list in one file, so this one does not cut.
  */
 export function fetchNotRankedFull(params = {}) {
   const endpoint = `/v1/porchlamp/not-ranked${toQueryString(params)}`;
@@ -235,27 +231,6 @@ export function fetchNotRankedFull(params = {}) {
       persona_hidden: group("persona_hidden"),
       counts: list.counts,
       truncated: false,
-    };
-  });
-}
-
-export function fetchNotRanked(params = {}) {
-  const endpoint = `/v1/porchlamp/not-ranked${toQueryString(params)}`;
-  return answer(endpoint, async () => {
-    const snapshot = await loadJson("snapshot.json");
-    const persona = present(params.persona) ? String(params.persona) : "balanced";
-    if (persona !== "balanced") validatePersona(endpoint, persona, snapshot);
-    const list = await loadJson(`not-ranked-${persona}.json`);
-    const keep = rowFilter(params.eco, params.q);
-    const matching = list.rows.filter((entry) => keep(entry.row));
-    const shown = matching.slice(0, list.max_rows);
-    const group = (name) => shown.filter((entry) => entry.group === name).map((entry) => entry.row);
-    return {
-      gated: group("gated"),
-      unrated: group("unrated"),
-      persona_hidden: group("persona_hidden"),
-      counts: list.counts,
-      truncated: matching.length > shown.length,
     };
   });
 }
@@ -324,13 +299,9 @@ export function fetchProjectExtras(owner, name) {
   });
 }
 
-// ------------------------------------------- snapshot / matrix / methodology
+// ------------------------------------------- snapshot / methodology
 export function fetchSnapshot() {
   return answer("/v1/porchlamp/snapshot", () => loadJson("snapshot.json"));
-}
-
-export function fetchMatrix() {
-  return answer("/v1/porchlamp/matrix", () => loadJson("matrix.json"));
 }
 
 export function fetchMethodology() {
@@ -384,225 +355,4 @@ export async function fetchIssues() {
     if (err instanceof DataFileError && err.status === 404) return { ok: true, data: null };
     return answer("issues.json", () => Promise.reject(err));
   }
-}
-
-// ---------------------------------------------------------- /reproject
-/**
- * porchlamp.store.queries._sql_round(x, n) for the values a composite
- * takes (0..100): the decimal SQLite's ROUND picks, read back exactly.
- * Exact half-up rounding (Number.prototype.toFixed) equals it on SQLite
- * 3.53 at n = 2 — measured on 1.6 M doubles, including every neighbour of
- * a .xx5 boundary — and at n = 12 (the tier-cutoff comparison) differs
- * only for a value within 5e-13 of a cutoff whose 15th-19th digits are a
- * 4999… run; the verifier's full-list comparisons would show such a case.
- */
-function sqlRound(x, n) {
-  return x === null ? null : Number(x.toFixed(n));
-}
-
-function descNullsLast(a, b) {
-  if (a === null) return b === null ? 0 : 1;
-  if (b === null) return -1;
-  return a > b ? -1 : a < b ? 1 : 0;
-}
-
-function ascNullsLast(a, b) {
-  if (a === null) return b === null ? 0 : 1;
-  if (b === null) return -1;
-  return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** porchlamp.store.queries._order_by_sql over the custom composite/coverage: D-TIE-1's 8 levels. */
-function tieBreakOrder(a, b) {
-  return (
-    descNullsLast(a.porchlampDisplay, b.porchlampDisplay) ||
-    descNullsLast(a.coverage, b.coverage) ||
-    descNullsLast(a.row.p_responsiveness, b.row.p_responsiveness) ||
-    ascNullsLast(a.row.friction, b.row.friction) ||
-    descNullsLast(a.row.leverage, b.row.leverage) ||
-    ascNullsLast(a.row.ttfhr_p75, b.row.ttfhr_p75) ||
-    descNullsLast(a.row.last_human_commit_at, b.row.last_human_commit_at) ||
-    (a.lowerKey < b.lowerKey ? -1 : a.lowerKey > b.lowerKey ? 1 : 0)
-  );
-}
-
-/**
- * CPython's (3.12+) sum() over floats: Neumaier-compensated, not a plain
- * left-to-right fold. The API divides custom coverage by
- * `float(sum(weights.values()))`, so a plain fold is off by an ulp for some
- * weight vectors — and so is every coverage divided by it.
- */
-function pySum(values) {
-  if (values.length === 0) return 0;
-  let total = values[0]; // sum() starts from int 0; 0 + x is x
-  let c = 0;
-  for (let i = 1; i < values.length; i++) {
-    const x = values[i];
-    const t = total + x;
-    c += Math.abs(total) >= Math.abs(x) ? total - t + x : x - t + total;
-    total = t;
-  }
-  return c !== 0 && Number.isFinite(c) ? total + c : total;
-}
-
-/** The whole custom projection, ranked: porchlamp.store.queries.reproject without its LIMIT/OFFSET. */
-function reprojectAll(base, weights) {
-  const pillars = base.pillars;
-  const w = pillars.map((p) => weights[p]);
-  const totalWeight = pySum(w); // porchlamp.store.queries.reproject: float(sum(weights.values()))
-  const tierIndex = (label) => base.tier_order.indexOf(label);
-  const visible = [];
-  for (const row of base.rows) {
-    // Left to right in pillar order, as SQLite evaluates `t1 + t2 + ... + t5`.
-    let num = 0;
-    let den = 0;
-    let cov = 0;
-    for (let i = 0; i < pillars.length; i++) {
-      const p = row[`p_${pillars[i]}`];
-      const c = row[`c_${pillars[i]}`];
-      if (c !== null && c > 0 && p !== null) {
-        num += w[i] * p;
-        den += w[i];
-      }
-      cov += w[i] * (c === null ? 0 : c);
-    }
-    const composite = den === 0 ? null : num / den;
-    // queries.reproject: MIN(1.0, ROUND(..., RATIO_DECIMALS)). Products added left to right over the compensated total can
-    // come to 1.0000000000000002, or to 0.5999999999999999 for a coverage that is 0.6 and must clear the floor.
-    const coverage = Math.min(1, sqlRound(cov / totalWeight, base.ratio_decimals));
-    if (composite === null || !(coverage >= base.rated_min_coverage)) continue;
-    // D-EVID-1's required pillars (RFC-0024), measured as the composite terms above read it.
-    const required = base.evidence_required_pillars.every((p) => row[`c_${p}`] !== null && row[`c_${p}`] > 0 && row[`p_${p}`] !== null);
-    if (!required) continue;
-    const scored = sqlRound(composite, base.ratio_decimals);
-    let scoreTier = tierIndex("D");
-    for (const [cutoff, label] of base.tier_cutoffs) {
-      if (scored >= cutoff) {
-        scoreTier = tierIndex(label);
-        break;
-      }
-    }
-    const ceiling =
-      coverage >= base.no_ceiling_min_coverage ? tierIndex("S+") : coverage >= base.ceiling_a_min_coverage ? tierIndex("A") : tierIndex("B");
-    visible.push({
-      row,
-      porchlampDisplay: sqlRound(composite, 2),
-      coverage,
-      tier: base.tier_order[Math.min(scoreTier, ceiling)],
-      lowerKey: sqlLower(`${row.owner}/${row.name}`),
-    });
-  }
-  visible.sort(tieBreakOrder);
-  // _tie_group_sql: DENSE_RANK over ROUND(composite, 2) DESC, NULL for a value only one row has.
-  const members = new Map();
-  for (const v of visible) members.set(v.porchlampDisplay, (members.get(v.porchlampDisplay) || 0) + 1);
-  const denseRank = new Map([...members.keys()].sort((a, b) => b - a).map((value, i) => [value, i + 1]));
-  visible.forEach((v, i) => {
-    v.rank = i + 1;
-    v.tieGroup = members.get(v.porchlampDisplay) === 1 ? null : denseRank.get(v.porchlampDisplay);
-  });
-  return visible;
-}
-
-/** porchlamp.serve.app._no_ceiling_or_band. */
-function tierCeiling(base, coverage) {
-  if (coverage >= base.no_ceiling_min_coverage) return null;
-  if (coverage >= base.ceiling_a_min_coverage) return "A";
-  return "B";
-}
-
-/** porchlamp.serve.app._reproject_row: a ReprojectRow, fields in the contract's order. */
-function reprojectRow(base, v) {
-  const r = v.row;
-  const out = {
-    rank: v.rank,
-    tie_group: v.tieGroup,
-    owner: r.owner,
-    name: r.name,
-    ecosystem: r.ecosystem,
-    porchlamp: v.porchlampDisplay,
-    coverage: v.coverage,
-    tier: v.tier,
-    tier_ceiling: tierCeiling(base, v.coverage),
-    quadrant: r.quadrant,
-    leverage: r.leverage,
-    friction: r.friction,
-    leverage_coverage: r.leverage_coverage,
-    friction_coverage: r.friction_coverage,
-  };
-  for (const p of base.pillars) {
-    out[`p_${p}`] = r[`p_${p}`];
-    out[`c_${p}`] = r[`c_${p}`];
-  }
-  Object.assign(out, {
-    persona_gates: r.persona_gates,
-    persona_composites: r.persona_composites,
-    suspicion: r.suspicion,
-    stars_audited: r.stars_audited,
-    snapshot_id: r.snapshot_id,
-    benchmark_version: r.benchmark_version,
-    raw_hash: r.raw_hash,
-    first_reply_hours: r.first_reply_hours,
-    first_reply_n: r.first_reply_n,
-    no_reply_14d_share: r.no_reply_14d_share,
-    no_reply_14d_n: r.no_reply_14d_n,
-    balanced_rank: r.balanced_rank,
-    rank_delta: r.balanced_rank === null ? null : r.balanced_rank - v.rank,
-    balanced_tie_group: r.balanced_tie_group,
-    balanced_porchlamp: r.balanced_porchlamp,
-    balanced_coverage: r.balanced_coverage,
-    balanced_tier: r.balanced_tier,
-  });
-  return out;
-}
-
-/** ReprojectRequest's pydantic validation, then porchlamp.core.aggregate.validate_pillar_weights. */
-function validatedWeights(endpoint, body, base) {
-  if (body === null || typeof body !== "object" || Array.isArray(body)) {
-    throw unprocessable(endpoint, "body: Input should be a valid dictionary or object to extract fields from");
-  }
-  const fields = base.pillars.map((p) => `weight_${p}`);
-  const problems = [];
-  for (const key of Object.keys(body)) {
-    if (!fields.includes(key)) problems.push(`body.${key}: Extra inputs are not permitted`);
-  }
-  for (const field of fields) {
-    if (!(field in body)) problems.push(`body.${field}: Field required`);
-    else if (typeof body[field] !== "number" || !Number.isFinite(body[field])) problems.push(`body.${field}: Input should be a valid number`);
-  }
-  if (problems.length) throw unprocessable(endpoint, problems.join("; "));
-  const values = fields.map((f) => body[f]);
-  for (const v of values) {
-    if (v < 0) throw unprocessable(endpoint, `body: Value error, weights must be non-negative, got ${v}`);
-  }
-  const total = pySum(values); // the pydantic validator's own sum(weights)
-  if (Math.abs(total - 1.0) > base.weight_sum_tolerance) {
-    throw unprocessable(endpoint, `body: Value error, weights must sum to 1.0, got ${total}`);
-  }
-  return Object.fromEntries(base.pillars.map((p, i) => [p, values[i]]));
-}
-
-/**
- * Screen D (Configure weights): `POST /v1/porchlamp/reproject` with a five-pillar
- * weight vector -> `ReprojectResponse`, computed here. `page`/`page_size`
- * mirror the endpoint's query parameters (Screen D sends `page_size: 1000`,
- * defaulting to page 1 of `base.default_page_size` when omitted).
- */
-export async function postReproject(weights, { page = 1, page_size: pageSize } = {}) {
-  const endpoint = "/v1/porchlamp/reproject";
-  return answer(endpoint, async () => {
-    const base = await loadJson("reproject.json");
-    const size = pageSize === undefined ? base.default_page_size : pageSize;
-    const w = validatedWeights(endpoint, weights, base);
-    validatePaging(endpoint, size, (page - 1) * size, base.max_limit);
-    const ranked = reprojectAll(base, w);
-    const offset = (page - 1) * size;
-    return {
-      rows: ranked.slice(offset, offset + size).map((v) => reprojectRow(base, v)),
-      total: ranked.length,
-      lens: "custom",
-      page,
-      page_size: size,
-    };
-  });
 }

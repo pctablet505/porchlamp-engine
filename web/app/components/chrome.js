@@ -14,7 +14,7 @@ import { renderBrand } from "./brand.js";
 import { hook } from "./fill.js";
 import { escapeHtml } from "../escape.js";
 import { routeById, routePath } from "../routes.js";
-import { PERSONA_PRESET_WEIGHTS, hrefFor } from "../state.js";
+import { VALID_PERSONAS, hrefFor } from "../state.js";
 
 /** The primary nav's entries, in order (routes.js ids): each view's own, then the current report and the lookup, pages
  *  of their own the app does not draw. */
@@ -53,13 +53,12 @@ export function renderNav(current, state = null) {
   return `<div class="primary-tabs">${links}</div>`;
 }
 
-//: Which of the header's controls a view shows: the lens where the list or the comparison reads it, the ecosystem
-//: where the view filters by it, and the search everywhere but Compare, whose own search box adds a repository.
+//: Which of the header's selects a view shows: the lens and the ecosystem, on the two lists that read them. The search
+//: is on every view.
 export function headerControlsFor(view) {
   return {
     persona: false,
-    ecosystem: view === "ranked" || view === "notranked" || view === "matrix" || view === "configure",
-    search: view !== "compare",
+    ecosystem: view === "ranked" || view === "notranked",
   };
 }
 
@@ -74,8 +73,7 @@ export function renderHeaderFilters(view, state = null) {
   const persona = state && state.persona !== "balanced" ? state.persona : null;
   const ecosystem = state && state.ecosystem ? state.ecosystem : null;
   const picked = (value, chosen) => (value === chosen ? " selected" : "");
-  const lenses = Object.keys(PERSONA_PRESET_WEIGHTS)
-    .map((lens) => `<option value="${escapeHtml(lens)}"${picked(lens, persona)}>${escapeHtml(copy.PERSONA_NAMES[lens])}</option>`)
+  const lenses = VALID_PERSONAS.map((lens) => `<option value="${escapeHtml(lens)}"${picked(lens, persona)}>${escapeHtml(copy.PERSONA_NAMES[lens])}</option>`)
     .join("");
   const ecosystems = copy.ECOSYSTEMS.map(
     ([value, label]) => `<option value="${escapeHtml(value)}"${picked(value, ecosystem)}>${escapeHtml(label)}</option>`
@@ -127,14 +125,14 @@ export const THEME_TOGGLE_ICONS_SVG =
   `<path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"/>` +
   `</svg>`;
 
-export function renderHeader({ snapshot = null, controls = "", search = true } = {}) {
+export function renderHeader({ snapshot = null, controls = "" } = {}) {
   const home = escapeHtml(routePath("ranked"));
   return (
     `<a class="brand-link" href="${home}" aria-label="${escapeHtml(copy.BRAND_NAME)}">${renderBrand()}</a>` +
     renderChip(snapshot ? { kind: "ok", snapshot } : { kind: "loading" }) +
     `<div class="header-controls">` +
     controls +
-    `<form class="header-filter-group" data-header-search-group="true" role="search" action="${home}" method="get"${hidden(search)}>` +
+    `<form class="header-filter-group" data-header-search-group="true" role="search" action="${home}" method="get">` +
     `<input class="control" type="search" name="q" data-search-input="true" placeholder="${escapeHtml(copy.SEARCH_PLACEHOLDER)}" aria-label="${escapeHtml(copy.SEARCH_LABEL)}">` +
     `</form>` +
     `<button type="button" class="icon-button theme-toggle" data-theme-toggle="true" aria-label="${escapeHtml(copy.THEME_TOGGLE_LABEL)}" title="${escapeHtml(copy.THEME_TOGGLE_LABEL)}">${THEME_TOGGLE_ICONS_SVG}</button>` +
@@ -144,7 +142,7 @@ export function renderHeader({ snapshot = null, controls = "", search = true } =
 
 /** The header of a page of the app showing `view`; with `state`, its selects show the state's lens and ecosystem. */
 export function renderAppHeader(view, snapshot = null, state = null) {
-  return renderHeader({ snapshot, controls: renderHeaderFilters(view, state), search: headerControlsFor(view).search });
+  return renderHeader({ snapshot, controls: renderHeaderFilters(view, state) });
 }
 
 /** The markup inside the footer's four snapshot fields (keyed as their `data-footer-*` attributes). */

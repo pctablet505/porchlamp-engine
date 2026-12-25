@@ -13,8 +13,8 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any, Optional
 
-#: ``(method, path, query params or None, JSON body or None)``.
-Request = tuple[str, str, Optional[dict], Any]
+#: ``(path, query params or None)`` of a GET.
+Request = tuple[str, Optional[dict]]
 
 _CHUNK = 256
 _app: Any = None
@@ -38,8 +38,7 @@ def _answer_all(requests: list[Request]) -> list[dict]:
     from fastapi.testclient import TestClient
 
     with TestClient(_app) as client:  # one event loop for the whole list, not one per request
-        return [answer_of(client.request(method, path, params=params, json=body))
-                for method, path, params, body in requests]
+        return [answer_of(client.get(path, params=params)) for path, params in requests]
 
 
 def answers(db: Path, requests: list[Request], *, evidence_files: Any = None,

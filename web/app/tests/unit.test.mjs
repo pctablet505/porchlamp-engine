@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import vm from "node:vm";
 
-import { decidingTieLevel, SORTABLE_COLUMNS, renderColumnHeader, sortColumnLabel } from "../components/table.js";
+import { decidingTieLevel, renderColumnHeader, sortColumnLabel } from "../components/table.js";
 import { KEY_ACTIONS, actionForKeyEvent } from "../components/keymap.js";
 import { renderCoverageBadge, renderQuadrant } from "../components/badge.js";
 import { renderBrand } from "../components/brand.js";
@@ -41,14 +41,9 @@ import { renderShell as notRankedRenderShell, flattenGroups as notRankedFlatten,
 import { renderReport, renderShell as reportRenderShell, shellShape as reportShellShape, axisFor } from "../views/report.js";
 import { fill as fillTemplate } from "../components/fill.js";
 import { centeredScrollLeft, renderNav, navEntryFor, renderFooter, renderHeader, renderAppHeader, headerControlsFor } from "../components/chrome.js";
-import { ROUTES, matchRoute, projectPath, routeById, routePath, routeTitle } from "../routes.js";
-import { fetchManifest, postReproject } from "../api.js";
-import { normalizeWeights, applyPresetRespectingLocks, renderControls, renderShell as renderConfigureShell, sortReprojectRows, filterReprojectRows, renderPager as renderConfigurePager, topMovers, remainingReprojectPages, mergeReprojectPages, activePresetForWeights } from "../views/configure.js";
-import { PILLAR_IDS, PERSONA_PRESET_WEIGHTS, BALANCED_WEIGHTS } from "../state.js";
-import { nearestMarkerInDirection, hitTestPoint, renderMatrixBody, renderShell as renderMatrixShell, shellShape as matrixShellShape, clientToDomainCoords } from "../views/matrix.js";
-import { pointKey, SVG_MARKER_BUDGET, toSvgX, toSvgY, renderScatterSvg } from "../components/scatter.js";
+import { RETIRED_PATHS, ROUTES, matchRoute, projectPath, routeById, routePath, routeTitle } from "../routes.js";
+import { fetchManifest } from "../api.js";
 import { synthesizeRows } from "./synthetic-rows.js";
-import { shellKey as compareShellKey, shellShape as compareShellShape, renderShell as renderCompareShell, computeVerdict, formatCompareValue } from "../views/compare.js";
 import { renderDrawer, classifyKind, classifyKindForLens, findRow } from "../views/drawer.js";
 import { renderProject, renderPillarRadar, formatParameterValue, replyTimeText, githubNewcomerIssuesUrl } from "../views/project.js";
 import { OPENING_DAYS, answeredX, curveX, rangeAxis, renderFirstPullRequests, roundUp } from "../views/first_pull_requests.js";
@@ -99,31 +94,16 @@ test("decidingTieLevel: level 8 (tied through every client-visible level, owner/
   assert.equal(decidingTieLevel(a, b), 8);
 });
 
-// -------------------------------------------------------------------- U-3
-test("SORTABLE_COLUMNS excludes every vanity/decorative column (stars, quadrant, suspicion, delta, repository)", () => {
-  for (const forbidden of ["stars", "quadrant", "suspicion", "delta", "repository"]) {
-    assert.ok(!SORTABLE_COLUMNS.has(forbidden), `${forbidden} must not be sortable (U-3)`);
-  }
-  assert.ok(SORTABLE_COLUMNS.has("rank"));
-  assert.ok(SORTABLE_COLUMNS.has("porchlamp"));
-  assert.ok(SORTABLE_COLUMNS.has("coverage"));
-  assert.ok(SORTABLE_COLUMNS.has("tier"));
-  for (const pillar of ["responsiveness", "criticality", "governance", "rigor", "accessibility"]) {
-    assert.ok(SORTABLE_COLUMNS.has(`p_${pillar}`));
-  }
-});
-
 // -------------------------------------------------------------------- 06 §5
 test("keymap: every documented key in copy.KEYMAP_ENTRIES has a matching KEY_ACTIONS entry", () => {
   // copy.KEYMAP_ENTRIES is the user-facing overlay list; KEY_ACTIONS is the
   // handler table actionForKeyEvent dispatches on. Multi-key entries like
-  // "J / K" and "1 - 4" expand to several KEY_ACTIONS rows.
+  // "J / K" expand to several KEY_ACTIONS rows.
   const handledKeys = new Set(KEY_ACTIONS.map((e) => e.key.toLowerCase()));
   assert.ok(handledKeys.has("/"));
   assert.ok(handledKeys.has("j") && handledKeys.has("k"));
   assert.ok(handledKeys.has("enter"));
   assert.ok(handledKeys.has("escape"));
-  for (const n of ["1", "2", "3", "4"]) assert.ok(handledKeys.has(n));
   assert.ok(handledKeys.has("p"));
   assert.ok(handledKeys.has("t"));
   assert.ok(handledKeys.has("?"));
@@ -133,20 +113,14 @@ test("keymap: every documented key in copy.KEYMAP_ENTRIES has a matching KEY_ACT
     assert.ok(typeof entry.action === "string" && entry.action.length > 0, `KEY_ACTIONS entry for ${entry.key} has no action`);
   }
 
-  // Every overlay-documented key group ("J / K", "1 - 4", ...) has at
+  // Every overlay-documented key group ("J / K", ...) has at
   // least one single key inside it that KEY_ACTIONS actually handles —
   // the overlay never documents a shortcut the handler table doesn't
   // implement.
   for (const entry of copy.KEYMAP_ENTRIES) {
     // The overlay uses the short, human label "Esc" for KeyboardEvent.key's
     // "Escape" — the only place the two vocabularies diverge.
-    const keyAliases = {
-      esc: "escape",
-      "\u2191": "arrowup",
-      "\u2193": "arrowdown",
-      "\u2190": "arrowleft",
-      "\u2192": "arrowright",
-    };
+    const keyAliases = { esc: "escape" };
     // Split only on SEPARATORS, never on a key that IS the separator: the
     // overlay documents "/" (Focus search) as a shortcut in its own right, and
     // splitting it on "/" yielded ["", ""] -- so this assertion reported a
@@ -155,7 +129,7 @@ test("keymap: every documented key in copy.KEYMAP_ENTRIES has a matching KEY_ACT
     // already required the surrounding spaces; this now matches it.
     const singleKeys = (entry.keys.trim().length === 1
       ? [entry.keys.trim()]
-      : entry.keys.split(/\s+[/\u2013-]\s+|\s*\u2013\s*|\s+/))
+      : entry.keys.split(/\s+\/\s+/))
       .map((k) => k.trim().toLowerCase())
       .filter((k) => k.length > 0)
       .map((k) => keyAliases[k] || k);
@@ -274,35 +248,24 @@ function memoryStorage(entries = {}) {
 const THEME_INIT = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "theme-init.js"), "utf8");
 
 /** theme-init.js as a page runs it in <head>: a document with only its root element, this storage and a system that
- *  asks for light or not. Returns the root, the storage, a click on the page and the events the script fired. */
+ *  asks for light or not. Returns the root, the storage and a click on the page. */
 function runThemeInit({ storage = memoryStorage(), systemLight = false } = {}) {
   const root = { dataset: {} };
   const listeners = {};
-  const fired = [];
   const document = {
     documentElement: root,
     addEventListener: (type, fn) => {
       listeners[type] = fn;
-    },
-    dispatchEvent: (evt) => {
-      fired.push(evt);
-      return true;
     },
   };
   vm.runInNewContext(THEME_INIT, {
     document,
     localStorage: storage,
     matchMedia: (query) => ({ matches: query === "(prefers-color-scheme: light)" && systemLight }),
-    CustomEvent: class {
-      constructor(type, init) {
-        this.type = type;
-        this.detail = init.detail;
-      }
-    },
   });
   const toggle = { closest: (selector) => (selector === "[data-theme-toggle]" ? toggle : null) };
   const elsewhere = { closest: () => null };
-  return { root, storage, fired, clickToggle: () => listeners.click({ target: toggle }), clickElsewhere: () => listeners.click({ target: elsewhere }) };
+  return { root, storage, clickToggle: () => listeners.click({ target: toggle }), clickElsewhere: () => listeners.click({ target: elsewhere }) };
 }
 
 test("theme: a stored choice is on <html> before the page draws anything; with none the page follows the system", () => {
@@ -354,20 +317,18 @@ test("theme: unavailable storage or an unknown stored value follows the system",
   assert.equal(runThemeInit({ storage: memoryStorage({ "porchlamp-theme": "blue" }) }).root.dataset.theme, undefined);
 });
 
-test("theme: the toggle switches the theme in force, stores it and tells the app; a click elsewhere does nothing", () => {
+test("theme: the toggle switches the theme in force and stores it; a click elsewhere does nothing", () => {
   // tokens.css is dark unless the system asks for light: the first click goes to the other one either way.
   for (const [systemLight, first, second] of [[true, "dark", "light"], [false, "light", "dark"]]) {
     const page = runThemeInit({ systemLight });
     page.clickElsewhere();
     assert.equal(page.root.dataset.theme, undefined);
-    assert.equal(page.fired.length, 0);
     page.clickToggle();
     assert.equal(page.root.dataset.theme, first);
     assert.deepEqual(page.storage.items(), { "porchlamp-theme": first });
     page.clickToggle();
     assert.equal(page.root.dataset.theme, second);
     assert.deepEqual(page.storage.items(), { "porchlamp-theme": second });
-    assert.deepEqual(page.fired.map((evt) => [evt.type, evt.detail.theme]), [["porchlamp-themechange", first], ["porchlamp-themechange", second]]);
   }
 });
 
@@ -491,170 +452,14 @@ test("footerFieldsFor: an error set alongside a stale snapshot still reports err
 });
 
 // --------------------------------------------------------------------- //
-// Configure weights: normalizeWeights / applyPresetRespectingLocks
-// Lock subsets x values, plus randomized walks. Ensures sum remains 1
-// when dragging down with locked pillars.
-// --------------------------------------------------------------------- //
-
-function sumOf(weights) {
-  return PILLAR_IDS.reduce((s, p) => s + weights[p], 0);
-}
-
-function assertValidDistribution(weights, locks, before, label) {
-  const sum = sumOf(weights);
-  assert.ok(Math.abs(sum - 1) < 1e-9, `${label}: sum ${sum} must be 1 (±1e-9)`);
-  for (const p of PILLAR_IDS) {
-    assert.ok(weights[p] >= 0, `${label}: ${p}=${weights[p]} must not be negative`);
-    if (locks[p]) {
-      assert.equal(weights[p], before[p], `${label}: locked pillar ${p} must not change`);
-    }
-  }
-}
-
-// Deterministic LCG (same shape as synthetic-rows.js's) so a "randomised"
-// walk is reproducible.
-function makeRng(seed) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state * 1664525 + 1013904223) >>> 0;
-    return state / 4294967296;
-  };
-}
-
-test("normalizeWeights: every subset of 0-4 locked pillars keeps the sum at 1", () => {
-  const base = { ...BALANCED_WEIGHTS };
-  // All 32 subsets of the 5 pillars, excluding the full set (a slider that
-  // is itself locked is never draggable in the UI — this function is only
-  // ever called with `changedPillar` NOT among the locked ones).
-  for (let mask = 0; mask < 32; mask++) {
-    const locks = {};
-    PILLAR_IDS.forEach((p, i) => {
-      locks[p] = (mask & (1 << i)) !== 0;
-    });
-    const freePillars = PILLAR_IDS.filter((p) => !locks[p]);
-    if (freePillars.length === 0) continue; // nothing to drag
-    const changed = freePillars[0];
-    for (const target of [0, 0.02, 0.15, 0.5, 1]) {
-      const next = normalizeWeights(base, locks, changed, target);
-      assertValidDistribution(next, locks, base, `mask=${mask} changed=${changed} target=${target}`);
-    }
-  }
-});
-
-test("normalizeWeights: four locked and fifth dragged down snaps to the only valid value", () => {
-  const locks = { responsiveness: true, criticality: true, governance: true, accessibility: true };
-  const next = normalizeWeights(BALANCED_WEIGHTS, locks, "rigor", 0.02);
-  assertValidDistribution(next, locks, BALANCED_WEIGHTS, "four-locked drag down");
-  // 0.25 + 0.25 + 0.20 + 0.15 (the four locked pillars) = 0.85, so rigor
-  // MUST be 0.15 regardless of the 0.02 drag target.
-  assert.ok(Math.abs(next.rigor - 0.15) < 1e-9);
-});
-
-test("normalizeWeights: randomised walk of locks + drags never breaks the invariant", () => {
-  const rng = makeRng(20260913);
-  let weights = { ...BALANCED_WEIGHTS };
-  let locks = { responsiveness: false, criticality: false, governance: false, rigor: false, accessibility: false };
-  for (let step = 0; step < 500; step++) {
-    // Occasionally flip a lock (never locking every pillar at once).
-    if (rng() < 0.3) {
-      const p = PILLAR_IDS[Math.floor(rng() * PILLAR_IDS.length)];
-      const wouldLockAll = !locks[p] && PILLAR_IDS.every((q) => q === p || locks[q]);
-      if (!wouldLockAll) locks = { ...locks, [p]: !locks[p] };
-    }
-    const freePillars = PILLAR_IDS.filter((p) => !locks[p]);
-    if (freePillars.length === 0) continue;
-    const changed = freePillars[Math.floor(rng() * freePillars.length)];
-    const target = rng();
-    const before = weights;
-    weights = normalizeWeights(weights, locks, changed, target);
-    assertValidDistribution(weights, locks, before, `step=${step}`);
-  }
-});
-
-test("applyPresetRespectingLocks: with no locks, reduces to the preset exactly", () => {
-  for (const preset of Object.values(PERSONA_PRESET_WEIGHTS)) {
-    const locks = { responsiveness: false, criticality: false, governance: false, rigor: false, accessibility: false };
-    const next = applyPresetRespectingLocks(BALANCED_WEIGHTS, locks, preset);
-    for (const p of PILLAR_IDS) assert.ok(Math.abs(next[p] - preset[p]) < 1e-9);
-  }
-});
-
-test("applyPresetRespectingLocks: a locked pillar keeps its value and the rest still sum to 1", () => {
-  const weights = { ...BALANCED_WEIGHTS };
-  const locks = { responsiveness: false, criticality: false, governance: false, rigor: true, accessibility: false };
-  const next = applyPresetRespectingLocks(weights, locks, PERSONA_PRESET_WEIGHTS.career_capital);
-  assertValidDistribution(next, locks, weights, "preset with one lock");
-});
-
-// --------------------------------------------------------------------- //
-// Shared weight normalization oracle: tests/cases/normalize_weights.json
-// provides cross-language fixtures verified against both this JS module
-// and tests/test_ui_weights_port.py.
-// --------------------------------------------------------------------- //
-
-const CASES_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cases", "normalize_weights.json");
-const WEIGHT_CASES = JSON.parse(readFileSync(CASES_PATH, "utf8"));
-
-test("normalizeWeights: shared JSON cases match the real JS implementation exactly", () => {
-  assert.ok(WEIGHT_CASES.normalize_weights_cases.length >= 4, "the shared fixture must carry a non-trivial case set");
-  for (const c of WEIGHT_CASES.normalize_weights_cases) {
-    const result = normalizeWeights(c.weights, c.locks, c.changed_pillar, c.new_value);
-    for (const p of PILLAR_IDS) {
-      assert.ok(
-        Math.abs(result[p] - c.expected[p]) < 1e-9,
-        `${c.label}: ${p} = ${result[p]}, expected ${c.expected[p]}`
-      );
-    }
-  }
-});
-
-test("applyPresetRespectingLocks: shared JSON cases match the real JS implementation exactly", () => {
-  assert.ok(WEIGHT_CASES.apply_preset_respecting_locks_cases.length >= 3, "the shared fixture must carry a non-trivial case set");
-  for (const c of WEIGHT_CASES.apply_preset_respecting_locks_cases) {
-    const result = applyPresetRespectingLocks(c.weights, c.locks, c.preset);
-    for (const p of PILLAR_IDS) {
-      assert.ok(
-        Math.abs(result[p] - c.expected[p]) < 1e-9,
-        `${c.label}: ${p} = ${result[p]}, expected ${c.expected[p]}`
-      );
-    }
-  }
-});
-
-// --------------------------------------------------------------------- //
-// Configure weights: slider accessibility markup.
-// Checks aria-label, aria-labelledby, and aria-valuetext attributes.
-// Evaluated against renderControls' HTML string output.
-// --------------------------------------------------------------------- //
-
-test("renderControls: every slider carries aria-label, a matching aria-labelledby target, and a pillar-named aria-valuetext", () => {
-  const state = { weights: { ...BALANCED_WEIGHTS }, weightLocks: { responsiveness: false, criticality: false, governance: false, rigor: false, accessibility: false } };
-  const html = renderControls(state);
-  for (const pillar of PILLAR_IDS) {
-    const label = copy.PILLAR_NAMES[pillar];
-    assert.ok(html.includes(`id="weight-${pillar}-label"`), `${pillar}: missing the label element's own id`);
-    assert.ok(html.includes(`aria-label="${label}"`), `${pillar}: missing aria-label="${label}"`);
-    assert.ok(html.includes(`aria-labelledby="weight-${pillar}-label"`), `${pillar}: aria-labelledby must point at the label id`);
-    assert.ok(html.includes(`for="weight-${pillar}"`), `${pillar}: <label for> must still target the input's id too (belt-and-suspenders)`);
-    // aria-valuetext must carry BOTH the pillar name and a percentage —
-    // never just the bare number (a screen reader arrow-keying through
-    // values must hear WHICH slider changed, not just the new value).
-    const valuetextMatch = html.match(new RegExp(`data-weight-slider="${pillar}"[^>]*aria-valuetext="([^"]*)"`));
-    assert.ok(valuetextMatch, `${pillar}: no aria-valuetext found on the slider`);
-    assert.ok(valuetextMatch[1].startsWith(`${label}:`), `${pillar}: aria-valuetext "${valuetextMatch[1]}" must start with the pillar name`);
-    assert.ok(/%$/.test(valuetextMatch[1]), `${pillar}: aria-valuetext "${valuetextMatch[1]}" must end with a percentage`);
-  }
-});
-
-// --------------------------------------------------------------------- //
 // repoToLoadFromState: URL-to-actions mapping for a drawer opened directly
 // from URL query params (e.g. ?repo=owner/name).
 // --------------------------------------------------------------------- //
 
-test("repoToLoadFromState: a panel address over the matrix finds the repo to load", () => {
-  const parsed = stateFromLocation("/projects/riverline/httpkit/", "", { under: "/matrix/" });
+test("repoToLoadFromState: a panel address over the not-ranked list finds the repo to load", () => {
+  const parsed = stateFromLocation("/projects/riverline/httpkit/", "", { under: "/not-ranked/" });
   const state = { ...defaultState(), ...parsed };
-  assert.equal(state.tab, "matrix");
+  assert.equal(state.tab, "notranked");
   assert.deepEqual(repoToLoadFromState(state), { owner: "riverline", name: "httpkit" });
 });
 
@@ -670,125 +475,6 @@ test("repoToLoadFromState: no repo in the URL loads nothing", () => {
 
 test("repoToLoadFromState: a malformed repo (no slash) loads nothing rather than throwing", () => {
   assert.equal(repoToLoadFromState({ ...defaultState(), repo: "not-a-valid-key" }), null);
-});
-
-// --------------------------------------------------------------------- //
-// Matrix: virtual-index keyboard navigation and canvas hit-testing above
-// SVG_MARKER_BUDGET threshold, evaluated on the 5,000-point perf fixture.
-// --------------------------------------------------------------------- //
-
-const PERF_POINTS = synthesizeRows(5000);
-
-test("synthetic-rows generates enough points to exceed SVG_MARKER_BUDGET (the canvas path this suite exercises)", () => {
-  assert.ok(PERF_POINTS.length > SVG_MARKER_BUDGET);
-});
-
-test("nearestMarkerInDirection: a full virtual-index walk on 5,000 points always lands on a real, distinct point", () => {
-  let key = null;
-  const visited = new Set();
-  for (let i = 0; i < 50; i++) {
-    const next = nearestMarkerInDirection(PERF_POINTS, key, "down");
-    if (!next) break; // ran off the edge of the domain — a legitimate stop, not a failure
-    const nextKey = pointKey(next);
-    assert.ok(!visited.has(nextKey) || nextKey === key, "must not orbit the same point forever");
-    visited.add(nextKey);
-    key = nextKey;
-  }
-  assert.ok(visited.size > 1, "the walk must actually move across multiple points");
-});
-
-test("nearestMarkerInDirection: with no current key, falls back to the first point (a valid starting focus)", () => {
-  const next = nearestMarkerInDirection(PERF_POINTS, null, "down");
-  assert.equal(pointKey(next), pointKey(PERF_POINTS[0]));
-});
-
-test("hitTestPoint: an exact click on a point's own domain position finds it (or a genuinely closer neighbour, never nothing)", () => {
-  const target = PERF_POINTS[42];
-  const domainX = toSvgX(target.friction);
-  const domainY = toSvgY(target.leverage);
-  const hit = hitTestPoint(PERF_POINTS, domainX, domainY, 5);
-  assert.ok(hit, "a click exactly at a point's own position must hit something within a 5-unit tolerance");
-  // The hit must be AT LEAST as close as the target itself — with 5,000
-  // densely-packed synthetic points a different point can legitimately be
-  // marginally closer to the exact click coordinate than the "intended"
-  // one (verified against the fixture server);
-  // the correctness property is "closest within tolerance", not "always
-  // the specific point a human eye would guess".
-  const distTo = (p) => Math.hypot(toSvgX(p.friction) - domainX, toSvgY(p.leverage) - domainY);
-  assert.ok(distTo(hit) <= distTo(target) + 1e-9);
-});
-
-test("hitTestPoint: a click far from every point finds nothing (never opens the wrong repo on empty space)", () => {
-  // (250, 250) is far outside the 0..100 domain entirely.
-  assert.equal(hitTestPoint(PERF_POINTS, 250, 250, 5), null);
-});
-
-test("hitTestPoint: a smaller tolerance can legitimately find nothing even near real points", () => {
-  // An essentially-zero tolerance only hits a point sitting EXACTLY on the
-  // queried coordinate — vanishingly unlikely across floating-point
-  // leverage/friction values, so this must normally return null.
-  const anyPoint = PERF_POINTS[0];
-  const hit = hitTestPoint(PERF_POINTS, toSvgX(anyPoint.friction) + 50, toSvgY(anyPoint.leverage) + 50, 1e-6);
-  assert.equal(hit, null);
-});
-
-// --------------------------------------------------------------------- //
-// Compare view shell key stability: ensures shellKey(state) does not change
-// on keystroke/query updates so the focused input element is preserved,
-// while changing on repo chip addition/removal or shape transitions.
-// --------------------------------------------------------------------- //
-
-const COMPARE_BASE_STATE = {
-  compareRepos: ["riverline/httpkit", "ivywood/template-cli-71"],
-  compareQuery: "",
-  compareSearchResults: [],
-  compareDataByRepo: {},
-};
-
-test("compareShellKey: a keystroke (compareQuery + compareSearchResults changing) never changes the key", () => {
-  const before = compareShellKey(COMPARE_BASE_STATE);
-  const afterKeystrokes = [
-    { ...COMPARE_BASE_STATE, compareQuery: "r" },
-    { ...COMPARE_BASE_STATE, compareQuery: "ri" },
-    { ...COMPARE_BASE_STATE, compareQuery: "riv" },
-    {
-      ...COMPARE_BASE_STATE,
-      compareQuery: "riv",
-      compareSearchResults: [{ owner: "riverline", name: "other-repo", ecosystem: "npm" }],
-    },
-  ];
-  for (const after of afterKeystrokes) {
-    assert.equal(compareShellKey(after), before, `query=${JSON.stringify(after.compareQuery)} must not change the shell key`);
-  }
-});
-
-test("compareShellKey: a per-repo data fetch landing (compareDataByRepo) never changes the key", () => {
-  const before = compareShellKey(COMPARE_BASE_STATE);
-  const afterFetch = {
-    ...COMPARE_BASE_STATE,
-    compareDataByRepo: { "riverline/httpkit": { loading: false, kind: "rated", row: { porchlamp: 90 }, evidence: [] } },
-  };
-  assert.equal(compareShellKey(afterFetch), before, "a repo's data landing must be a results/table patch, never a shell rebuild");
-});
-
-test("compareShellKey: adding or removing a chip changes the key (a real shell rebuild)", () => {
-  const before = compareShellKey(COMPARE_BASE_STATE);
-  const added = { ...COMPARE_BASE_STATE, compareRepos: [...COMPARE_BASE_STATE.compareRepos, "acme/widgets"] };
-  const removed = { ...COMPARE_BASE_STATE, compareRepos: [COMPARE_BASE_STATE.compareRepos[0]] };
-  assert.notEqual(compareShellKey(added), before, "adding a chip must change the shell key");
-  assert.notEqual(compareShellKey(removed), before, "removing a chip must change the shell key");
-  assert.notEqual(compareShellKey(added), compareShellKey(removed));
-});
-
-test("compareShellKey: a chip-count shape transition (empty / partial-min / table) always changes the key", () => {
-  const empty = { ...COMPARE_BASE_STATE, compareRepos: [] };
-  const partialMin = { ...COMPARE_BASE_STATE, compareRepos: [COMPARE_BASE_STATE.compareRepos[0]] };
-  const table = COMPARE_BASE_STATE;
-  assert.equal(compareShellShape(empty), "empty");
-  assert.equal(compareShellShape(partialMin), "partial-min");
-  assert.equal(compareShellShape(table), "table");
-  const keys = new Set([compareShellKey(empty), compareShellKey(partialMin), compareShellKey(table)]);
-  assert.equal(keys.size, 3, "each distinct shape must produce a distinct shell key");
 });
 
 // --------------------------------------------------------------------- //
@@ -1321,52 +1007,6 @@ test("methodology: an empty detector summary says so instead of rendering an emp
   assert.ok(!html.includes('class="detector-flags"'));
 });
 
-test("configure: sortReprojectRows places tier S+ ahead of S and A", () => {
-  const rows = [
-    { owner: "a", name: "r-a", tier: "A", rank: 3 },
-    { owner: "a", name: "r-splus", tier: "S+", rank: 1 },
-    { owner: "a", name: "r-s", tier: "S", rank: 2 },
-  ];
-  assert.deepEqual(sortReprojectRows(rows, "tier").map((r) => r.tier), ["S+", "S", "A"]);
-  assert.deepEqual(sortReprojectRows(rows, "-tier").map((r) => r.tier), ["A", "S", "S+"]);
-});
-
-test("configure: topMovers excludes rows with null/undefined balanced_rank or rank, and configureDeltaText formats newly rated rows", () => {
-  const rows = [
-    { owner: "a", name: "new-repo", balanced_rank: null, rank: 2 },
-    { owner: "a", name: "undef-repo", balanced_rank: undefined, rank: 3 },
-    { owner: "a", name: "up-repo", balanced_rank: 10, rank: 4 },
-    { owner: "a", name: "down-repo", balanced_rank: 1, rank: 6 },
-  ];
-  const { up, down } = topMovers(rows);
-  assert.deepEqual(up.map((d) => d.row.name), ["up-repo"]);
-  assert.deepEqual(down.map((d) => d.row.name), ["down-repo"]);
-  assert.equal(copy.configureDeltaText(rows[0]), "• a/new-repo: new → 2");
-  assert.equal(copy.configureDeltaText(rows[2]), "▲ a/up-repo: 10 → 4");
-});
-
-test("api: postReproject appends page and page_size when provided and omits query string by default", async () => {
-  const originalFetch = globalThis.fetch;
-  const seenUrls = [];
-  globalThis.fetch = async (url) => {
-    seenUrls.push(url);
-    return {
-      ok: true,
-      status: 200,
-      headers: { get: () => "application/json" },
-      json: async () => ({ rows: [], total: 0, page: 1, page_size: 1000 }),
-    };
-  };
-  try {
-    await postReproject({ weight_responsiveness: 0.2 });
-    await postReproject({ weight_responsiveness: 0.2 }, { page_size: 1000 });
-    assert.equal(seenUrls[0], "/v1/porchlamp/reproject");
-    assert.equal(seenUrls[1], "/v1/porchlamp/reproject?page_size=1000");
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
 
 // ---- Site-polish fixes (2026-10-03) ------------------------------------------------------
 
@@ -1488,11 +1128,10 @@ test("SEO: static canonical, root robots.txt on the site's own domain, canonical
 
 // ---- PR 1 UX/UI fixes ---------------------------------------------------------------------
 
-import { projectRowForLens, deriveTierCeiling } from "../views/drawer.js";
+import { projectRowForLens } from "../views/drawer.js";
+import { deriveTierCeiling } from "../views/project.js";
 import { createRowElement, createCardElement } from "../components/table.js";
 import { flattenGroups } from "../views/notranked.js";
-import { filterMatrixPoints } from "../views/matrix.js";
-import { renderTable as renderCompareTable } from "../views/compare.js";
 import { renderOnboardingBanner } from "../views/leaderboard.js";
 
 test("drawer: classifyKindForLens and projectRowForLens project a persona-rated repo even when balanced is unrated", () => {
@@ -1525,7 +1164,7 @@ test("drawer: classifyKindForLens and projectRowForLens project a persona-rated 
   assert.ok(html.includes("B (capped)"), "derived tier_ceiling shows (capped) badge in drawer");
 });
 
-test("drawer: deriveTierCeiling matches backend _no_ceiling_or_band coverage thresholds", () => {
+test("project: deriveTierCeiling matches backend _no_ceiling_or_band coverage thresholds", () => {
   assert.equal(deriveTierCeiling(0.9), null);
   assert.equal(deriveTierCeiling(0.8999), "A");
   assert.equal(deriveTierCeiling(0.85), "A");
@@ -1759,72 +1398,6 @@ test("notranked: flattenGroups filters by ecosystem and search query", () => {
   assert.equal(flattenGroups(fixture, { ecosystem: "cargo", query: "BETA" })[0].row.name, "beta-crate");
 });
 
-test("matrix: filterMatrixPoints filters by ecosystem and search query", () => {
-  const points = [
-    { owner: "tokio-rs", name: "tokio", ecosystem: "cargo", leverage: 80, friction: 20, quadrant: "sweet_spot" },
-    { owner: "pallets", name: "flask", ecosystem: "pypi", leverage: 75, friction: 25, quadrant: "sweet_spot" },
-  ];
-  assert.equal(filterMatrixPoints(points, { ecosystem: "", query: "" }).length, 2);
-  assert.equal(filterMatrixPoints(points, { ecosystem: "cargo", query: "" }).length, 1);
-  assert.equal(filterMatrixPoints(points, { ecosystem: "", query: "FLASK" })[0].name, "flask");
-});
-
-test("compare: renderCompareTable places verdict above table, groups parameters by pillar, and renders clickable repo buttons", () => {
-  const state = {
-    persona: "senior_systems",
-    compareRepos: ["org-a/repo-1", "org-b/repo-2"],
-    compareDataByRepo: {
-      "org-a/repo-1": {
-        kind: "rated",
-        row: {
-          ...FLAT_RATED_DETAIL,
-          owner: "org-a",
-          name: "repo-1",
-          porchlamp_score: 82.0,
-          pillar_responsiveness: 85.0,
-          pillar_criticality: 80.0,
-          pillar_governance: 78.0,
-          pillar_rigor: 84.0,
-          pillar_accessibility: 79.0,
-          persona_composites: {
-            ...FLAT_RATED_DETAIL.persona_composites,
-            senior_systems: { porchlamp: 86.25, tier: "B", coverage: 0.68, rated: true },
-          },
-        },
-        evidence: [],
-      },
-      "org-b/repo-2": {
-        kind: "rated",
-        row: {
-          ...FLAT_RATED_DETAIL,
-          owner: "org-b",
-          name: "repo-2",
-          porchlamp_score: 71.0,
-          pillar_responsiveness: 70.0,
-          pillar_criticality: 72.0,
-          pillar_governance: 74.0,
-          pillar_rigor: 68.0,
-          pillar_accessibility: 71.0,
-          persona_gates: {
-            senior_systems: "min_elephant_factor",
-          },
-        },
-        evidence: [],
-      },
-    },
-    methodology: METHODOLOGY_DOC,
-  };
-  const html = renderCompareTable(state);
-  const verdictIdx = html.indexOf('class="compare-verdict"');
-  const tableIdx = html.indexOf('class="compare-table"');
-  assert.ok(verdictIdx > -1 && tableIdx > -1 && verdictIdx < tableIdx, "verdict appears above compare table");
-  assert.ok(html.includes('class="compare-section-row"'), "parameter rows are grouped by pillar section headers");
-  assert.ok(html.includes('class="link-button repo-name" data-owner="org-a" data-name="repo-1"'), "repo headers are clickable drawer triggers");
-  assert.ok(html.includes("86.25"), "projects active persona composite score in compare table");
-  assert.ok(html.includes("B (capped)"), "derives tier_ceiling from persona coverage in compare table");
-  assert.ok(html.includes(escapeHtml(copy.personaGateReason("min_elephant_factor"))), "shows persona gate reason for persona-gated repo in compare table");
-});
-
 test("leaderboard: renderOnboardingBanner includes subtitle and methodology link", () => {
   const html = renderOnboardingBanner();
   assert.ok(html.includes(escapeHtml(copy.ONBOARDING_SUBTITLE)));
@@ -1874,20 +1447,12 @@ test("pager: Not ranked puts a pager above and one below the list", () => {
   assert.ok(html.lastIndexOf("data-notranked-pager-next") > html.indexOf("data-notranked-rows"), "the second pager follows the rows");
 });
 
-test("the Not ranked rows and the compare picker print an ecosystem's plain name, never the engine's code", () => {
+test("the Not ranked rows print an ecosystem's plain name, never the engine's code", () => {
   for (const [code, name] of copy.ECOSYSTEMS) {
     const chip = `<span class="eco-chip">${escapeHtml(name)}</span>`;
     const row = { owner: "a", name: "b", ecosystem: code, gate_reason: "archived" };
     const groups = { gated: [row], unrated: [], persona_hidden: [], counts: PAGER_COUNTS, truncated: false };
     assert.ok(notRankedPageRows(notRankedFlatten(groups), 1, 20).includes(chip), `not ranked: ${code}`);
-    const compare = renderCompareShell({
-      ...defaultState(),
-      tab: "compare",
-      compareRepos: [],
-      compareQuery: "a",
-      compareSearchResults: [{ owner: "a", name: "b", ecosystem: code }],
-    });
-    assert.ok(compare.includes(chip), `compare: ${code}`);
   }
 });
 
@@ -1935,67 +1500,6 @@ test("primary nav: centeredScrollLeft puts the current link mid-view and stays i
   assert.equal(centeredScrollLeft(0, 90, 375, 476), 0, "the first tab: clamped to the start");
   assert.equal(centeredScrollLeft(200, 100, 375, 600), 62.5, "a middle tab: centred");
   assert.equal(centeredScrollLeft(0, 90, 375, 300), 0, "a strip that fits never scrolls");
-});
-
-// ---------------------------------------------------------------- matrix
-// MEASURED 2026-10-12: the Matrix showed "Rendering on canvas above 2,000 markers, with an SVG overlay ..." to
-// visitors, said marker size was audited stars when no project has any, counted "gated" for every unranked
-// repository, left the canvas without a name for assistive technology, and never said what the quadrants mean.
-function matrixState(count, starsAudited = null) {
-  const points = Array.from({ length: count }, (_, i) => ({
-    owner: "o",
-    name: `r${i}`,
-    ecosystem: "go",
-    friction: 20 + (i % 60),
-    leverage: 30 + (i % 50),
-    quadrant: ["Sweet Spot", "Crucible", "Nursery", "Graveyard"][i % 4],
-    porchlamp: 70,
-    coverage: 0.8,
-    tier: "B",
-    tier_ceiling: "B",
-    stars_audited: starsAudited,
-  }));
-  return {
-    ...defaultState(),
-    tab: "matrix",
-    matrix: { points, excluded_count: 7679, axis_coverage: {} },
-    matrixQuadrantsHidden: {},
-  };
-}
-
-test("matrix: no wording about how it is drawn, and a plain how-to-read note", () => {
-  const html = renderMatrixBody(matrixState(2500));
-  assert.ok(!html.includes("Rendering on canvas"), "the drawing technique is not the reader's business");
-  assert.ok(html.includes(escapeHtml(copy.MATRIX_HOW_TO_READ)));
-});
-
-test("matrix: the star note is true for the data: no audited stars means every dot is the same size", () => {
-  const without = renderMatrixBody(matrixState(50, null));
-  assert.ok(without.includes(escapeHtml(copy.MATRIX_NO_STARS_NOTE)));
-  assert.ok(!without.includes("Marker size is audited stars"));
-  const withStars = renderMatrixBody(matrixState(50, 1200));
-  assert.ok(withStars.includes(escapeHtml(copy.MATRIX_UNAUDITED_STARS_NOTE)));
-  assert.ok(!withStars.includes(escapeHtml(copy.MATRIX_NO_STARS_NOTE)));
-});
-
-test("matrix: the excluded count says not ranked, which is what it counts", () => {
-  const html = renderMatrixBody(matrixState(50));
-  assert.ok(html.includes("7679 repositories are not ranked and not plotted."));
-  assert.ok(!html.includes("gated repositories excluded"));
-});
-
-test("matrix: the canvas has a name for assistive technology, and the stage says how to use it", () => {
-  const html = renderMatrixBody(matrixState(SVG_MARKER_BUDGET + 1));
-  assert.match(html, /<canvas[^>]*role="img"[^>]*aria-label="Friction\/Leverage matrix/);
-  assert.match(html, /data-matrix-stage="true"[^>]*aria-label="[^"]*arrow keys/);
-});
-
-test("matrix: each quadrant chip says what the quadrant is", () => {
-  const html = renderMatrixBody(matrixState(50));
-  for (const [name, text] of Object.entries(copy.QUADRANT_DESCRIPTIONS)) {
-    assert.ok(html.includes(`${text}`), `${name} is described`);
-  }
-  assert.equal(Object.keys(copy.QUADRANT_DESCRIPTIONS).length, 4);
 });
 
 // ---------------------------------------------------------- empty states
@@ -2053,25 +1557,6 @@ test("not ranked: a search with no match says so and offers to clear it or searc
   assert.ok(html.includes("data-search-ranked"));
 });
 
-// ------------------------------------------------------------- configure
-// MEASURED 2026-10-12: Configure weights asked for page 1 of 1,000 rows only, so a custom ranking of 3,321 repositories
-// showed "Page 1 of 50 (1000 rows)" and its rank deltas covered the top 1,000 only.
-test("configure: remainingReprojectPages lists the pages after the first, and none for a short ranking", () => {
-  assert.deepEqual(remainingReprojectPages(3321, 1000), [2, 3, 4]);
-  assert.deepEqual(remainingReprojectPages(1000, 1000), []);
-  assert.deepEqual(remainingReprojectPages(1001, 1000), [2]);
-  assert.deepEqual(remainingReprojectPages(0, 1000), []);
-});
-
-test("configure: mergeReprojectPages puts every page's rows in order and keeps the first page's other fields", () => {
-  const first = { rows: [{ k: 1 }, { k: 2 }], total: 5, lens: "custom", page: 1 };
-  const merged = mergeReprojectPages(first, [{ rows: [{ k: 3 }, { k: 4 }] }, { rows: [{ k: 5 }] }]);
-  assert.deepEqual(merged.rows.map((r) => r.k), [1, 2, 3, 4, 5]);
-  assert.equal(merged.total, 5);
-  assert.equal(merged.lens, "custom");
-  assert.deepEqual(first.rows.map((r) => r.k), [1, 2], "the first answer is not changed");
-});
-
 // ------------------------------------------------------------- issue #20 regressions
 test("copy.formatParameterValue: rounds long floats to 4 decimals without trailing zeros while preserving integers, small floats, and non-finite guards", () => {
   assert.equal(copy.formatParameterValue(0.41509433962264153), "0.4151");
@@ -2115,25 +1600,22 @@ test("table.createRowElement and createCardElement: honor opts.selected on initi
   assert.ok(card.className.split(" ").includes("row-selected"), "card carries row-selected when opts.selected is true");
 });
 
-test("state.reduce SET_TAB: isolates rankedPage/rankedSort from Configure and Matrix tab switches", () => {
+test("state.reduce SET_TAB: isolates rankedPage/rankedSort from the other views' tab switches", () => {
   let s = defaultState();
   s = reduce(s, { type: "SET_PAGE", page: 3 });
   s = reduce(s, { type: "SET_PARAMS", payload: { sort: "-porchlamp", page: 3 } });
   assert.equal(s.page, 3);
   assert.equal(s.sort, "-porchlamp");
 
-  // Switch to Configure and sort/page there
-  s = reduce(s, { type: "SET_TAB", tab: "configure" });
-  s = reduce(s, { type: "SET_CONFIGURE_SORT", sort: "p_rigor" });
-  s = reduce(s, { type: "SET_CONFIGURE_PAGE", page: 2 });
-  assert.equal(s.rankedPage, 3, "rankedPage preserved while on Configure");
-  assert.equal(s.rankedSort, "-porchlamp", "rankedSort preserved while on Configure");
+  // Switch to Not ranked and page there
+  s = reduce(s, { type: "SET_TAB", tab: "notranked" });
+  s = reduce(s, { type: "SET_NOTRANKED_PAGE", page: 2 });
+  assert.equal(s.rankedPage, 3, "rankedPage preserved while on Not ranked");
+  assert.equal(s.rankedSort, "-porchlamp", "rankedSort preserved while on Not ranked");
 
-  // Switch to Matrix: URL must not inherit Configure's sort or page
-  s = reduce(s, { type: "SET_TAB", tab: "matrix" });
-  const matrixUrl = serializeLocation(s);
-  assert.ok(!matrixUrl.includes("sort="), `Matrix URL should not leak sort: ${matrixUrl}`);
-  assert.ok(!matrixUrl.includes("page="), `Matrix URL should not leak page: ${matrixUrl}`);
+  // Switch to Methodology: its address inherits neither list's sort or page
+  s = reduce(s, { type: "SET_TAB", tab: "methodology" });
+  assert.equal(serializeLocation(s), "/methodology/");
 
   // Switch back to Ranked: restores page 3 and -porchlamp
   s = reduce(s, { type: "SET_TAB", tab: "ranked" });
@@ -2179,31 +1661,6 @@ test("drawer.renderPillarRadar: omits unmeasured pillars from polygon area inste
   const svg2 = renderPillarRadar(twoPillarRow);
   assert.ok(svg2.includes('<polyline points="'), "2 measured pillars render as a <polyline> connector");
   assert.ok(!/<polygon[^>]*class="radar-area"/.test(svg2), "2 measured pillars do not render a degenerate radar-area <polygon>");
-});
-
-test("matrix.clientToDomainCoords: accounts for zoomed and panned viewBox when mapping client coordinates", () => {
-  const rect = { left: 100, top: 50, width: 500, height: 500 };
-  const zoomedView = { scale: 2, x: 25, y: 25 };
-  const coords = clientToDomainCoords(350, 300, rect, zoomedView);
-  assert.equal(coords.domainX, 50);
-  assert.equal(coords.domainY, 50);
-  assert.equal(coords.toleranceDomainUnits, (15 / 500) * 50);
-});
-
-test("configure.filterReprojectRows and renderConfigurePager: filters by ecosystem/query and renders First/Last buttons", () => {
-  const rows = [
-    { owner: "PyO3", name: "pyo3", ecosystem: "cargo", rank: 1 },
-    { owner: "pallets", name: "flask", ecosystem: "pypi", rank: 2 },
-  ];
-  assert.equal(filterReprojectRows(rows, { ecosystem: "cargo", query: "" }).length, 1);
-  assert.equal(filterReprojectRows(rows, { ecosystem: "PyPI", query: "" }).length, 1, "case-insensitive ecosystem match");
-  assert.equal(filterReprojectRows(rows, { ecosystem: "", query: "flask" }).length, 1);
-  const topPager = renderConfigurePager(1, 20, 100);
-  assert.ok(topPager.includes("data-configure-pager-first"));
-  assert.ok(topPager.includes("data-configure-pager-last"));
-  assert.ok(topPager.includes("data-configure-pager-size-select"));
-  const bottomPager = renderConfigurePager(1, 20, 100, { bottom: true });
-  assert.ok(!bottomPager.includes("data-configure-pager-size-select"));
 });
 
 // --------------------------------------------------------------------- //
@@ -2414,11 +1871,9 @@ test("state.reduce OPEN_REPO and createStore(panel address): immediately enter l
   assert.ok(s.repoDetailByKey["org/alpha"], "stale REPO_DETAIL_OK still caches org/alpha");
 
   // SET_PARAMS with resetTabSlices resets non-active tab slices without leaking resetTabSlices onto state
-  s = { ...s, rankedPage: 4, notRankedPage: 3, configurePage: 2, configureSort: "-porchlamp" };
+  s = { ...s, rankedPage: 4, notRankedPage: 3 };
   s = reduce(s, { type: "SET_PARAMS", resetTabSlices: true, payload: { tab: "ranked", page: 1, sort: "rank" } });
   assert.equal(s.notRankedPage, 1);
-  assert.equal(s.configurePage, 1);
-  assert.equal(s.configureSort, "rank");
   assert.equal("resetTabSlices" in s, false, "resetTabSlices does not leak onto state");
 });
 
@@ -2462,34 +1917,9 @@ test("drawer.renderDrawer: scopes persona lens to tabs that expose persona selec
   assert.ok(rankedDrawer.includes("gate-banner"), "Ranked drawer applies first_timer persona gate");
   assert.ok(rankedDrawer.includes('data-badge-markdown="true"'), "persona-gated drawer still renders the balanced README maintainer badge");
 
-  // On Matrix (where the persona selector is hidden), the drawer uses the balanced lens.
-  const matrixDrawer = renderDrawer({ ...baseState, tab: "matrix" }, { siteBaseUrl: SITE_BASE });
-  assert.ok(!matrixDrawer.includes("gate-banner"), "Matrix drawer uses balanced lens instead of hidden persona filter");
-});
-
-test("scatter.renderScatterSvg and matrix.renderMatrixShell: scales SVG marker radii with viewBox zoom and offers Clear filters on filtered-empty Matrix", () => {
-  const points = [
-    { owner: "a", name: "one", quadrant: "Sweet Spot", friction: 50, leverage: 50, stars_audited: 1000 },
-  ];
-  const unzoomedSvg = renderScatterSvg(points, { viewBox: "0 0 100 100" });
-  const zoomedSvg = renderScatterSvg(points, { viewBox: "40 40 20 20" });
-  const unzoomedPath = unzoomedSvg.match(/<path d="M 0 -([0-9.]+)/);
-  const zoomedPath = zoomedSvg.match(/<path d="M 0 -([0-9.]+)/);
-  assert.ok(unzoomedPath && zoomedPath);
-  assert.ok(
-    Math.abs(parseFloat(zoomedPath[1]) - parseFloat(unzoomedPath[1]) * 0.2) < 1e-6,
-    "5x zoomed SVG scales marker domain radius by 0.2x so screen pixel size stays constant"
-  );
-
-  const emptyFilteredMatrixState = {
-    ...defaultState(),
-    tab: "matrix",
-    ecosystem: "maven",
-    matrix: { points, excluded_count: 0, axis_coverage: {} },
-  };
-  assert.equal(matrixShellShape(emptyFilteredMatrixState), "empty:maven:");
-  const emptyMatrixHtml = renderMatrixShell(emptyFilteredMatrixState);
-  assert.ok(emptyMatrixHtml.includes('data-clear-filters="true"'), "filtered-empty Matrix renders Clear filters button");
+  // On Methodology (where the persona selector is hidden), the drawer uses the balanced lens.
+  const methodologyDrawer = renderDrawer({ ...baseState, tab: "methodology" }, { siteBaseUrl: SITE_BASE });
+  assert.ok(!methodologyDrawer.includes("gate-banner"), "Methodology drawer uses balanced lens instead of hidden persona filter");
 });
 
 test("error banners across views include retry buttons", () => {
@@ -2499,9 +1929,6 @@ test("error banners across views include retry buttons", () => {
 
   const nrHtml = notRankedRenderShell({ ...defaultState(), notRankedError: err });
   assert.ok(nrHtml.includes('data-notranked-retry="true"'));
-
-  const mxHtml = renderMatrixShell({ ...defaultState(), matrixError: err });
-  assert.ok(mxHtml.includes('data-matrix-retry="true"'));
 
   const mdHtml = renderMethodologyShell({ ...defaultState(), methodologyError: err });
   assert.ok(mdHtml.includes('data-methodology-retry="true"'));
@@ -2579,99 +2006,6 @@ test("methodology: the parameters table keeps seven columns with the readable na
   assert.equal((headRow.match(/<th scope="col"/g) || []).length, 7, "the parameters table has seven columns");
   assert.ok(headRow.includes(escapeHtml(copy.METHODOLOGY_COL_PARAMETER)));
   assert.ok(html.includes("persona-cell-bar"), "personas table includes visual weight bars");
-});
-
-test("matrix: renderMatrixBody includes Quadrant breakdown & top repositories spotlight cards", () => {
-  const html = renderMatrixBody(matrixState(40));
-  assert.ok(html.includes(escapeHtml(copy.MATRIX_SPOTLIGHT_HEADING)));
-  assert.ok(html.includes('data-matrix-spotlight-key="o/r0"'));
-  for (const guidance of Object.values(copy.MATRIX_QUADRANT_GUIDANCE)) {
-    assert.ok(html.includes(escapeHtml(guidance)));
-  }
-  // The quadrant buttons toggle (aria-pressed); the subtitle must not promise to "isolate".
-  assert.ok(!/isolate/i.test(copy.MATRIX_SPOTLIGHT_SUBTITLE));
-  // D-MAT-1: friction rises with WEAK governance; strong governance never adds friction.
-  assert.ok(!/strict governance/i.test(copy.MATRIX_QUADRANT_GUIDANCE.Crucible));
-});
-
-test("matrix: a spotlight row shows a coverage-capped tier as '(capped)' without nesting a tab stop in its button", () => {
-  const state = matrixState(4);
-  // Real matrix points carry coverage but no tier_ceiling: the ceiling is derived (0.65 -> B).
-  state.matrix.points = state.matrix.points.map((p) => {
-    const { tier_ceiling: _dropped, ...rest } = p;
-    return { ...rest, coverage: 0.65, tier: "B" };
-  });
-  const html = renderMatrixBody(state);
-  const row = html.slice(html.indexOf('data-matrix-spotlight-key="o/r0"'));
-  const button = row.slice(0, row.indexOf("</button>"));
-  assert.ok(button.includes(escapeHtml(copy.tierLabel("B", "B"))), "the capped tier reads like the leaderboard's");
-  assert.ok(!button.includes("tabindex"), "nothing inside the row's <button> is a second tab stop");
-  assert.ok(button.includes("70.00"), "scores use the two decimals every other screen uses");
-});
-
-test("compare: preset and suggestion copy never asserts a per-snapshot fact (rank, quadrant, gate, popularity)", () => {
-  const claims = /top-ranked|\bleaders?\b|sweet spot|crucible|nursery|graveyard|black.?hole|\bgated\b|\brated\b|popular/i;
-  for (const preset of copy.COMPARE_PRESETS) {
-    assert.ok(!claims.test(preset.label), `preset label makes no data claim: ${preset.label}`);
-    assert.ok(!claims.test(preset.description), `preset description makes no data claim: ${preset.description}`);
-    assert.ok(preset.repos.length >= 2 && preset.repos.length <= 4, "a preset loads a comparable 2-4 repositories");
-  }
-  assert.ok(!claims.test(copy.COMPARE_SUGGESTIONS_HEADING));
-});
-
-test("compare: empty and partial states render quick-start presets and suggestions, and a subset verdict names the repo it leaves out", () => {
-  const emptyHtml = renderCompareShell({ ...defaultState(), tab: "compare", compareRepos: [] });
-  assert.ok(emptyHtml.includes('data-compare-preset='));
-  assert.ok(emptyHtml.includes('data-compare-quick-add='));
-  assert.ok(!emptyHtml.includes('data-compare-add='), "quick-add buttons do not collide with search dropdown [data-compare-add]");
-
-  const methodologyParams = [
-    { input_id: "ttfhr_hours", pillar: "responsiveness", value_domain: { kind: "numeric", higher_is_better: false } },
-    { input_id: "dr90_decision_rate", pillar: "responsiveness", value_domain: { kind: "numeric", higher_is_better: true } },
-    { input_id: "mr_first_rate", pillar: "responsiveness", value_domain: { kind: "numeric", higher_is_better: true } },
-  ];
-  const evidenceByRepo = {
-    "PyO3/pyo3": [
-      { param_id: "ttfhr_hours", measured: true, value: 4.2 },
-      { param_id: "dr90_decision_rate", measured: true, value: 0.91 },
-      { param_id: "mr_first_rate", measured: true, value: 0.5 },
-    ],
-    "tokio-rs/tokio": [
-      { param_id: "ttfhr_hours", measured: true, value: 8.5 },
-      { param_id: "dr90_decision_rate", measured: true, value: 0.84 },
-      { param_id: "mr_first_rate", measured: false, value: null, unmeasured_reason: "insufficient_n" },
-    ],
-    "astral-sh/uv": [
-      { param_id: "ttfhr_hours", measured: false, value: null, unmeasured_reason: "gated" },
-      { param_id: "dr90_decision_rate", measured: false, value: null, unmeasured_reason: "gated" },
-      { param_id: "mr_first_rate", measured: false, value: null, unmeasured_reason: "gated" },
-    ],
-  };
-  const keys = ["PyO3/pyo3", "tokio-rs/tokio", "astral-sh/uv"];
-  const v = computeVerdict(methodologyParams, evidenceByRepo, keys, "balanced");
-  assert.equal(v.measuredCount, 0);
-  assert.ok(v.subsetText.includes("PyO3/pyo3 leads"), `subsetText should name PyO3/pyo3: ${v.subsetText}`);
-  assert.ok(!/\brated\b/i.test(v.subsetText), "the subset is 'repositories with measured evidence', not 'rated' ones");
-  assert.equal(v.effectiveWins["PyO3/pyo3"], 2);
-  assert.equal(v.effectiveWins["tokio-rs/tokio"], 0);
-  assert.equal(v.effectiveWins["astral-sh/uv"], null);
-  assert.deepEqual(v.excludedRepoKeys, ["astral-sh/uv"]);
-  assert.deepEqual(v.subsetNotMeasured, ["mr_first_rate"]);
-
-  // Rendered: the subset result and the excluded repo, never ALSO "cannot be
-  // computed", and "Not compared" lists only what the subset skipped.
-  const row = (owner, name) => ({ kind: "rated", row: { ...FLAT_RATED_DETAIL, owner, name }, evidence: evidenceByRepo[`${owner}/${name}`] });
-  const html = renderCompareTable({
-    persona: "balanced",
-    compareRepos: keys,
-    compareDataByRepo: { "PyO3/pyo3": row("PyO3", "pyo3"), "tokio-rs/tokio": row("tokio-rs", "tokio"), "astral-sh/uv": row("astral-sh", "uv") },
-    methodology: { ...METHODOLOGY_DOC, parameters: methodologyParams },
-  });
-  const verdict = html.slice(html.indexOf('class="compare-verdict"'), html.indexOf("compare-cards-section"));
-  assert.ok(verdict.includes(escapeHtml(v.subsetText)));
-  assert.ok(verdict.includes(escapeHtml(copy.compareExcludedReposText(["astral-sh/uv"]))));
-  assert.ok(!verdict.includes(escapeHtml(copy.compareVerdictNoDataText())), "no contradictory 'cannot be computed' line");
-  assert.ok(verdict.includes(escapeHtml(copy.compareUnmeasuredNote([copy.paramName("mr_first_rate")]))));
 });
 
 
@@ -2885,7 +2219,6 @@ test("methodology: the check line names a project's address and the header's sea
 // ------------------------------------------------ live-site fixes: no test harness, honest links, wording
 
 import { lastPageWhenPastEnd } from "../views/leaderboard.js";
-import { renderHoverCard } from "../views/matrix.js";
 
 const WEB_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -3030,22 +2363,6 @@ test("black-hole stat: the 'no response' sentence claims only what was counted",
   assert.ok(stat.includes("a close by a maintainer was not counted"), stat);
 });
 
-test("matrix hover card: the tier shows '(capped)' like the table and the drawer, from the coverage ceiling", () => {
-  const point = { owner: "a", name: "b", porchlamp: 80.8, coverage: 0.85, tier: "A", friction: 10, leverage: 70, quadrant: "Sweet Spot" };
-  assert.ok(renderHoverCard(point).includes("A (capped)"), "coverage 0.85 puts the ceiling at A");
-  assert.ok(!renderHoverCard({ ...point, tier: "B" }).includes("capped"), "a tier below the ceiling is not capped");
-  assert.ok(!renderHoverCard({ ...point, coverage: 0.9 }).includes("capped"), "full coverage (>= 0.90) has no ceiling");
-  assert.ok(renderHoverCard({ ...point, coverage: 0.7, tier: "B" }).includes("B (capped)"), "coverage 0.7 puts the ceiling at B");
-  assert.ok(!renderHoverCard({ ...point, tier_ceiling: null }).includes("capped"), "an explicit ceiling of none wins");
-  // The card is rebuilt on every hover or focus move and ignores the pointer: it must hold no tab stop.
-  assert.doesNotMatch(renderHoverCard(point), /tabindex/, "a capped tier in the card is not a tab stop");
-  assert.doesNotMatch(renderHoverCard({ ...point, tier: undefined }), /tabindex/, "a missing tier in the card is not a tab stop");
-  assert.ok(renderHoverCard({ ...point, tier: undefined }).includes(copy.MISSING_VALUE), "a missing tier still shows the missing-value mark");
-  // the card agrees with the table row for the same project
-  const tableTier = rowCells({ ...E3_ROW, coverage: 0.85, tier: "A", tier_ceiling: "A" }, {}).cells.find((c) => c.key === "tier").html;
-  assert.ok(tableTier.includes("A (capped)"));
-});
-
 // ------------------------------------------------ routes: every view at one real address (web/app/routes.js)
 import { renderShell as renderNotFoundShell } from "../views/notfound.js";
 
@@ -3054,9 +2371,6 @@ import { renderShell as renderNotFoundShell } from "../views/notfound.js";
 const EXPECTED_ROUTES = {
   ranked: ["/", ["persona", "eco", "q", "sort", "page", "page_size"]],
   notranked: ["/not-ranked/", ["persona", "eco", "q", "page", "page_size"]],
-  matrix: ["/matrix/", ["eco", "q"]],
-  compare: ["/compare/", ["persona", "cmp"]],
-  configure: ["/weights/", ["eco", "q", "sort", "page", "page_size", "w"]],
   methodology: ["/methodology/", []],
   report: ["/black-holes/", []],
   "first-pull-requests": ["/first-pull-requests/", []],
@@ -3090,8 +2404,6 @@ const FIELD_SAMPLES = {
   sort: ["sort", "-porchlamp", "-porchlamp"],
   page: ["page", "3", 3],
   page_size: ["pageSize", "100", 100],
-  w: ["weights", "0.3,0.2,0.2,0.2,0.1", { responsiveness: 0.3, criticality: 0.2, governance: 0.2, rigor: 0.2, accessibility: 0.1 }],
-  cmp: ["compareRepos", "a/b,c/d", ["a/b", "c/d"]],
 };
 /** An address of the route itself: a project's for the project route, a missing page's for "notfound", a page of
  *  the ranking's third. */
@@ -3104,7 +2416,7 @@ function addressOf(route) {
 test("routes: the table holds every view at its address, with the query fields it keeps", () => {
   const views = ROUTES.filter((route) => !route.view);
   assert.deepEqual(Object.fromEntries(views.map((route) => [route.id, [route.path, [...route.query]]])), EXPECTED_ROUTES);
-  assert.deepEqual(views.filter((route) => route.shell).map((route) => route.id), ["ranked", "notranked", "matrix", "compare", "configure", "methodology", "report"]);
+  assert.deepEqual(views.filter((route) => route.shell).map((route) => route.id), ["ranked", "notranked", "methodology", "report"]);
   const lists = ROUTES.filter((route) => route.view === "ranked");
   assert.deepEqual(Object.fromEntries(lists.map((route) => [route.id, [route.path, [...route.query]]])), EXPECTED_LIST_ROUTES);
   assert.ok(lists.every((route) => route.shell), "each list is the ranked view, drawn in place");
@@ -3157,8 +2469,8 @@ test("routes: an address no route claims, or a project part that is not a GitHub
   for (const path of ["/projects/acme/", "/projects/acme/widget/extra/", "/projects/%2e%2e/widget/", "/projects/a%2Fb/c/", "/PROJECTS/acme/widget/", "/rankings/0/", "/rankings/03/", "/rankings/x/", "/rust/nope/", "/nope"]) {
     assert.equal(matchRoute(path).route.id, "notfound", path);
   }
-  assert.equal(matchRoute("/matrix").route.id, "matrix", "the closing slash is optional, as a static host's redirect makes it");
-  assert.equal(matchRoute("/matrix/index.html").route.id, "matrix", "a directory's index.html is the directory");
+  assert.equal(matchRoute("/methodology").route.id, "methodology", "the closing slash is optional, as a static host's redirect makes it");
+  assert.equal(matchRoute("/methodology/index.html").route.id, "methodology", "a directory's index.html is the directory");
   assert.equal(matchRoute("/index.html").route.id, "ranked");
   assert.deepEqual(matchRoute("/projects/Acme/Widget.js/"), { route: routeById("project"), owner: "Acme", name: "Widget.js" });
   assert.equal(projectPath("Acme", "Widget.js"), "/projects/acme/widget.js/");
@@ -3170,17 +2482,14 @@ test("routes: an address no route claims, or a project part that is not a GitHub
 const OLD_LINKS = [
   ["/?tab=ranked&q=flask&page=2", "/?q=flask&page=2", "load"],
   ["/?tab=notranked&persona=first_timer&eco=npm&page=2&page_size=50&w=0.3,0.2,0.2,0.2,0.1", "/not-ranked/?persona=first_timer&eco=npm&page=2&page_size=50", "load"],
-  ["/?tab=matrix&eco=npm&q=widget&persona=first_timer", "/matrix/?eco=npm&q=widget", "load"],
-  ["/?tab=compare&cmp=a/b,c/d&persona=career_capital&eco=npm", "/compare/?persona=career_capital&cmp=a%2Fb%2Cc%2Fd", "load"],
-  ["/?tab=configure&w=0.3,0.2,0.2,0.2,0.1&eco=npm&persona=first_timer", "/weights/?eco=npm&w=0.3%2C0.2%2C0.2%2C0.2%2C0.1", "load"],
   ["/?tab=methodology&persona=first_timer", "/methodology/", "load"],
   ["/?tab=methodology#gates", "/methodology/#gates", "load"],
   ["/#methodology", "/methodology/", "load"],
   ["/?tab=something-else&q=flask", "/?q=flask", "load"],
-  ["/index.html?tab=matrix", "/matrix/", "load"],
+  ["/index.html?tab=notranked", "/not-ranked/", "load"],
   ["/?repo=WordPress/gutenberg", "/projects/wordpress/gutenberg/", "panel over /"],
   ["/?repo=https%3A%2F%2Fgithub.com%2FWordPress%2Fgutenberg.git", "/projects/wordpress/gutenberg/", "panel over /"],
-  ["/?tab=matrix&eco=npm&repo=ggml-org%2Fllama.cpp", "/projects/ggml-org/llama.cpp/", "panel over /matrix/?eco=npm"],
+  ["/?tab=notranked&eco=npm&repo=ggml-org%2Fllama.cpp", "/projects/ggml-org/llama.cpp/", "panel over /not-ranked/?eco=npm"],
   ["/?tab=notranked&persona=first_timer&repo=a/b", "/projects/a/b/?persona=first_timer", "panel over /not-ranked/?persona=first_timer"],
   ["/projects/WordPress/Gutenberg/?persona=first_timer", "/projects/wordpress/gutenberg/?persona=first_timer", "load"],
 ];
@@ -3209,7 +2518,7 @@ test("routes: every old link lands on its view's address, keeping every other fi
   assert.equal(panel.repo, "WordPress/Gutenberg", "the panel keeps the project as the link spelled it");
   // A view's own address, and a search, stay where they are (?q= is the site's search address; ?eco= and ?persona=
   // alone load their list's path: "routes: an old form of a list's address loads its path").
-  for (const stays of ["/", "/?q=flask", "/?q=flask&sort=-porchlamp&page=2", "/matrix/?eco=npm", "/projects/acme/widget/", "/no/such/page/"]) {
+  for (const stays of ["/", "/?q=flask", "/?q=flask&sort=-porchlamp&page=2", "/not-ranked/?eco=npm", "/projects/acme/widget/", "/no/such/page/"]) {
     const url = new URL(stays, SITE_BASE);
     assert.equal(redirectTarget(url.pathname, url.search, url.hash), null, stays);
   }
@@ -3217,14 +2526,75 @@ test("routes: every old link lands on its view's address, keeping every other fi
   for (const tab of VALID_TABS) assert.ok(routeById(tab)?.shell, tab);
 });
 
+//: Saved links to the three views the site no longer has (routes.js RETIRED_PATHS), and where each lands now: the
+//: rankings with the ecosystem and the search it named, one project's page, or null for a comparison of several, which
+//: stays and lists them.
+const RETIRED_LINKS = [
+  ["/matrix/", "/"],
+  ["/matrix", "/"],
+  ["/matrix/index.html", "/"],
+  ["/matrix/?eco=npm&q=widget", "/javascript/?q=widget"],
+  ["/matrix/?q=Flask", "/?q=flask"],
+  ["/weights/", "/"],
+  ["/weights/?eco=pypi&q=django&sort=-coverage&page=3&page_size=50&w=0.2,0.2,0.2,0.2,0.2", "/python/?q=django"],
+  ["/weights/?w=not,a,weight", "/"],
+  ["/compare/", "/"],
+  ["/compare/?persona=first_timer", "/"],
+  ["/compare/?cmp=", "/"],
+  ["/compare/?cmp=nonsense", "/"],
+  ["/compare/?cmp=PyO3%2Fpyo3", "/projects/pyo3/pyo3/"],
+  ["/compare/?cmp=a/b,A/B,a/b", "/projects/a/b/"],
+  ["/compare/?persona=ai_assisted&cmp=rust-lang%2Frust%2CPyO3%2Fpyo3", null],
+  ["/compare?cmp=a/b,c/d", null],
+  ["/?tab=matrix&eco=npm&q=widget&persona=first_timer", "/javascript/?q=widget"],
+  ["/?tab=configure&w=0.3,0.2,0.2,0.2,0.1&eco=go", "/go/"],
+  ["/?tab=compare&cmp=a/b&persona=career_capital", "/projects/a/b/"],
+  ["/?tab=compare&cmp=a/b,c/d&persona=career_capital&eco=npm", "/compare/?cmp=a/b,c/d"],
+];
+
+test("routes: a saved link to a view the site no longer has lands on what answers it now, never on an error", () => {
+  for (const [saved, expected] of RETIRED_LINKS) {
+    const url = new URL(saved, SITE_BASE);
+    const target = redirectTarget(url.pathname, url.search, url.hash);
+    assert.deepEqual(target, expected === null ? null : { href: expected, load: true }, saved);
+    if (!target) continue;
+    // it settles there: the next address is a view's own, or the comparison that lists its projects
+    const landed = new URL(target.href, SITE_BASE);
+    assert.equal(redirectTarget(landed.pathname, landed.search, landed.hash), null, `${saved} is sent on once`);
+  }
+  const panel = redirectTarget("/", "?tab=matrix&eco=npm&repo=Acme/Widget");
+  assert.deepEqual(panel, { href: "/projects/acme/widget/", under: "/javascript/", repo: "Acme/Widget", load: false }, "a project's panel still opens, over the rankings");
+  for (const path of Object.values(RETIRED_PATHS)) assert.equal(matchRoute(path).route.id, "notfound", `${path} is no view's address`);
+});
+
+test("not found: a saved comparison of several projects links each one's page, and keeps its address", () => {
+  const saved = "/compare/?persona=ai_assisted&cmp=rust-lang%2Frust%2CPyO3%2Fpyo3%2Crust-lang%2Frust%2C%3Cb%3E%2Fx%2C..%2F..";
+  const url = new URL(saved, SITE_BASE);
+  const state = { ...defaultState(), ...stateFromLocation(url.pathname, url.search) };
+  assert.equal(state.tab, "notfound");
+  assert.equal(serializeLocation(state), saved, "a reload finds the same projects");
+  const html = renderNotFoundShell(state);
+  assert.deepEqual(
+    [...html.matchAll(/<li><a href="([^"]*)">([^<]*)<\/a><\/li>/g)].map((link) => link.slice(1)),
+    [["/projects/rust-lang/rust/", "rust-lang/rust"], ["/projects/pyo3/pyo3/", "PyO3/pyo3"]],
+    "each project once, in the link's order; what is no project's name is left out"
+  );
+  assert.ok(html.includes(escapeHtml(copy.COMPARED_HEADING)) && html.includes(escapeHtml(copy.COMPARED_TEXT)));
+  assert.ok(!html.includes(escapeHtml(copy.NOT_FOUND_HEADING)));
+  assert.ok(html.includes('name="q"') && html.includes('data-route-tab="ranked"'), "the search and the way to the rankings stay");
+  // any other missing address says so, whatever its query
+  const missing = renderNotFoundShell({ ...defaultState(), ...stateFromLocation("/no/such/page/", "?cmp=a/b,c/d") });
+  assert.ok(missing.includes(escapeHtml(copy.notFoundText("/no/such/page/"))) && !missing.includes("<li>"));
+});
+
 test("routes: every primary nav link is a view's address, opened in place, with the shown view current", () => {
-  for (const tab of ["ranked", "notranked", "matrix", "compare", "configure", "methodology", "report", "notfound"]) {
+  for (const tab of ["ranked", "notranked", "methodology", "report", "notfound"]) {
     const state = { ...defaultState(), tab, persona: "first_timer", ecosystem: "npm", query: "widget", missingPath: tab === "notfound" ? "/x/" : null };
     const links = [...renderNav(navEntryFor(tab), state).matchAll(/<a class="primary-tab" href="([^"]*)"( data-route-tab="([^"]*)")?( aria-current="page")?>/g)];
-    assert.equal(links.length, 7, `${tab}: seven links`);
-    assert.deepEqual(links[6].slice(1, 3), ["/lookup/", undefined], `${tab}: the lookup is the last entry, a page of its own the app does not draw`);
-    assert.deepEqual(links[5].slice(1, 3), ["/first-pull-requests/", undefined], `${tab}: the report is the current one, a page of its own the app does not draw`);
-    for (const [, rawHref, , linkTab] of links.slice(0, 5)) {
+    assert.equal(links.length, 4, `${tab}: four links`);
+    assert.deepEqual(links[3].slice(1, 3), ["/lookup/", undefined], `${tab}: the lookup is the last entry, a page of its own the app does not draw`);
+    assert.deepEqual(links[2].slice(1, 3), ["/first-pull-requests/", undefined], `${tab}: the report is the current one, a page of its own the app does not draw`);
+    for (const [, rawHref, , linkTab] of links.slice(0, 2)) {
       const href = rawHref.replace(/&amp;/g, "&");
       const { route } = matchRoute(new URL(href, SITE_BASE).pathname);
       assert.ok(route.shell, `${tab}: ${href} is the address of a view the app draws`);
@@ -3240,9 +2610,10 @@ test("routes: every primary nav link is a view's address, opened in place, with 
     /<a class="primary-tab" href="\/first-pull-requests\/" aria-current="page">Report<\/a><a class="primary-tab" href="\/lookup\/">Your pull requests<\/a><\/div>$/,
     "the report's page marks it, on a page drawn without the reader's state too"
   );
-  // The Leaderboard's Ranked and Not ranked links are addresses too, carrying the reader's lens and filters.
+  // The list's two tabs are addresses too: the projects left out keep the reader's lens and language, the listed ones are
+  // the plain list of the language (no other control leads there from a lens's list).
   const lb = leaderboardRenderShell({ ...defaultState(), persona: "career_capital", ecosystem: "npm", leaderboardLoading: true });
-  assert.ok(lb.includes('<a class="tab" href="/javascript/?persona=career_capital&amp;page_size=20" data-route-tab="ranked" aria-current="page">'), lb);
+  assert.ok(lb.includes('<a class="tab" href="/javascript/" data-route-tab="ranked" aria-current="page">'), lb);
   assert.ok(lb.includes('<a class="tab" href="/not-ranked/?persona=career_capital&amp;eco=npm" data-route-tab="notranked">'), lb);
   assert.ok(!/role="tab"|aria-selected/.test(lb), "no tab roles left on links");
 });
@@ -3258,24 +2629,22 @@ test("header: the brand links home, the search is a form to the rankings, and th
   const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "styles", "components.css"), "utf8");
   assert.ok(!css.includes("🌙") && !css.includes("☀"), "components.css uses SVG theme icons instead of OS emoji/glyphs");
   assert.ok(!page.includes("<select"), "a page the app does not draw has no selects");
-  for (const view of ["ranked", "notranked", "matrix", "compare", "configure", "methodology", "notfound"]) {
+  for (const view of ["ranked", "notranked", "methodology", "notfound"]) {
     const header = renderAppHeader(view, snapshot);
     const shown = headerControlsFor(view);
     const hidden = (group) => new RegExp(`data-header-${group}-group="true"[^>]* hidden>`).test(header);
     assert.equal(hidden("persona"), !shown.persona, `${view}: persona`);
     assert.equal(hidden("eco"), !shown.ecosystem, `${view}: ecosystem`);
-    assert.equal(hidden("search"), !shown.search, `${view}: search`);
+    assert.equal(hidden("search"), false, `${view}: the search is on every view`);
   }
-  assert.deepEqual(["ranked", "notranked", "matrix", "configure", "methodology", "notfound"].map((v) => headerControlsFor(v).search), Array(6).fill(true));
-  assert.equal(headerControlsFor("compare").search, false, "Compare's own search box adds a repository");
 });
 
 test("routes: a view's link brings that view back with its own page and sort", () => {
   let s = reduce(defaultState(), { type: "SET_PARAMS", payload: { sort: "-porchlamp", page: 3 } });
   s = reduce(s, { type: "SET_TAB", tab: "notranked" });
   assert.equal(hrefFor(s, "ranked"), "/?sort=-porchlamp&page=3");
-  assert.equal(hrefFor(s, "matrix"), "/matrix/");
-  assert.equal(hrefFor({ ...s, repo: "a/b" }, "compare"), "/compare/", "a view's link never carries the open panel");
+  assert.equal(hrefFor(s, "methodology"), "/methodology/");
+  assert.equal(hrefFor({ ...s, repo: "a/b" }, "methodology"), "/methodology/", "a view's link never carries the open panel");
 });
 
 test("routes: every route sets its own document title, and the pages the export serves carry the same", () => {
@@ -3308,20 +2677,20 @@ test("routes: every route sets its own document title, and the pages the export 
 });
 
 test("routes: a panel's history entry brings back the view under it; loaded directly it opens over the leaderboard", () => {
-  const over = { ...defaultState(), tab: "matrix", ecosystem: "npm", repo: "Acme/Widget" };
+  const over = { ...defaultState(), tab: "notranked", ecosystem: "npm", repo: "Acme/Widget" };
   assert.equal(serializeLocation(over), "/projects/acme/widget/");
   const entry = historyEntryFor(over);
-  assert.deepEqual(entry, { under: "/matrix/?eco=npm", repo: "Acme/Widget" });
+  assert.deepEqual(entry, { under: "/not-ranked/?eco=npm", repo: "Acme/Widget" });
   const back = stateFromLocation("/projects/acme/widget/", "", entry);
-  assert.deepEqual([back.tab, back.ecosystem, back.repo], ["matrix", "npm", "Acme/Widget"], "the view under it, and the project's spelling");
+  assert.deepEqual([back.tab, back.ecosystem, back.repo], ["notranked", "npm", "Acme/Widget"], "the view under it, and the project's spelling");
   const direct = stateFromLocation("/projects/acme/widget/", "", null);
   assert.deepEqual([direct.tab, direct.repo], ["ranked", "acme/widget"]);
   const elsewhere = stateFromLocation("/projects/other/thing/", "", entry);
   assert.equal(elsewhere.repo, "other/thing", "a spelling kept for another project is not used");
   assert.equal(historyEntryFor({ ...over, repo: null }), null, "no panel, nothing to keep");
-  // the lens of the list under a panel stays in the panel's address; the matrix has no lens
+  // the lens of the list under a panel stays in the panel's address; the methodology has no lens
   assert.equal(serializeLocation({ ...defaultState(), persona: "first_timer", repo: "a/b" }), "/projects/a/b/?persona=first_timer");
-  assert.equal(serializeLocation({ ...defaultState(), tab: "matrix", persona: "first_timer", repo: "a/b" }), "/projects/a/b/");
+  assert.equal(serializeLocation({ ...defaultState(), tab: "methodology", persona: "first_timer", repo: "a/b" }), "/projects/a/b/");
 });
 
 test("routes: the side panel links a ranked project's own page, and only a ranked project's", () => {
@@ -3563,10 +2932,6 @@ test("project page: a project that is not ranked says so in its lede and gives i
   assert.ok(ranked.includes(escapeHtml(copy.PROJECT_LEDE.split("{date}")[0])), "a ranked project keeps its lede");
   assert.ok(!ranked.includes("Not ranked in the Porchlamp snapshot"));
   assert.ok(!projectHtml(notRanked, "panel").includes("Not ranked in the Porchlamp snapshot"), "the panel has no lede");
-  // the page's Compare is a link that works without a script, and no page for a crawler: one address per pair of projects
-  const compareLink = ranked.match(/<a class="btn btn-secondary drawer-compare-btn" href="([^"]*)"([^>]*)>/);
-  assert.ok(compareLink && compareLink[1].startsWith(copy.PROJECT_COMPARE_HREF), "the page's Compare is a link");
-  assert.equal(compareLink[2], ' rel="nofollow"', "the Compare link asks crawlers not to follow it");
 });
 
 const PROJECT_HOOK = /<(span|p)\b[^>]*\bdata-v="([^"]+)"[^>]*>([^<]*)<\/\1>/g;
@@ -3838,7 +3203,7 @@ test("project: the anchors the old page and panel had are present, and so are th
   const html = projectHtml(PROJECT_RECORDS["keras-team__keras"], "page");
   assert.equal([...html.matchAll(/ id="([^"]+)"/g)].length, ids(html).size, "no id is used twice");
   // The panel sits on the list's page: no other view may use one of these ids.
-  const others = ["leaderboard", "notranked", "matrix", "compare", "configure", "methodology", "report"].map((v) => readFileSync(path.join(WEB_ROOT, "views", `${v}.js`), "utf8")).join("\n");
+  const others = ["leaderboard", "notranked", "methodology", "report"].map((v) => readFileSync(path.join(WEB_ROOT, "views", `${v}.js`), "utf8")).join("\n");
   assert.doesNotMatch(others, / id="(answer|rating|pillars|lenses|similar|evidence|correction|parameters|black-hole|key-facts)"/);
 });
 
@@ -4547,7 +3912,7 @@ test("lists: the most fixed fields win, an ecosystem's path beats a lens's, and 
   assert.equal(at({ persona: "first_timer", sort: "rank", query: "flask", ecosystem: "" , pageSize: 20 }), "/first-timers/?page_size=20&q=flask");
   assert.equal(at({ page: 3 }), "/?page=3", "page 3 of 20 rows is not a page of the ranking");
   assert.equal(at({}), "/");
-  assert.equal(routeForState({ ...defaultState(), tab: "matrix", ecosystem: "crates" }).id, "matrix", "another view keeps its one route");
+  assert.equal(routeForState({ ...defaultState(), tab: "methodology", ecosystem: "crates" }).id, "methodology", "another view keeps its one route");
 });
 
 test("lists: an old form of a list's address loads its path, keeping the other fields and the fragment", () => {
@@ -4563,9 +3928,9 @@ test("lists: an old form of a list's address loads its path, keeping the other f
   assert.deepEqual(go("/?eco=crates&page_size=20"), { href: "/rust/?page_size=20", load: true }, "a page size the old address named is kept");
   assert.deepEqual(go("/?persona=career_capital"), { href: "/career/", load: true });
   assert.deepEqual(go("/index.html?eco=npm"), { href: "/javascript/", load: true });
-  for (const stays of ["/rust/", "/rust/?page=2", "/rust/?eco=pypi", "/rankings/3/", "/rankings/3/?page=9", "/go/fastest-replies/", "/?page=3", "/?page=3&page_size=100", "/?eco=crates&tab=matrix"]) {
+  for (const stays of ["/rust/", "/rust/?page=2", "/rust/?eco=pypi", "/rankings/3/", "/rankings/3/?page=9", "/go/fastest-replies/", "/?page=3", "/?page=3&page_size=100", "/?eco=crates&tab=notranked"]) {
     const target = go(stays);
-    if (stays.includes("tab=")) assert.equal(target.href, "/matrix/?eco=crates", stays);
+    if (stays.includes("tab=")) assert.equal(target.href, "/not-ranked/?eco=crates", stays);
     else assert.equal(target, null, stays);
   }
   assert.deepEqual(go("/?tab=ranked&eco=crates"), { href: "/rust/", load: true }, "an old ?tab= link to a list lands on its path");
@@ -4893,7 +4258,7 @@ test("lists: the prerender draws a page of the ranking and a preset from its add
   }
   const home = drawPage(frame, { path: "index.html", view: "ranked" }, { snapshot: SNAPSHOT_DOC, report: REPORT_EXAMPLE, leaderboard: HOME_LEADERBOARD });
   assert.ok(home.includes("<title>Page not found | Porchlamp</title>"), "a page without an address keeps the head the export wrote");
-  assert.throws(() => stateForAddress("/matrix/"), /not the address of a list/);
+  assert.throws(() => stateForAddress("/methodology/"), /not the address of a list/);
 });
 
 test("lists: a fastest list's count is the rows it lists, not the projects in scope", () => {
@@ -4932,7 +4297,7 @@ test("lists: the description goes back to the home's own on /, only when the doc
   assert.equal(pageDescription({ ...home, query: "flask" }, "the home's"), "the home's", "any address at /");
   assert.equal(pageDescription(home, null), null, "first loaded as a list: / leaves the description as it is");
   assert.equal(pageDescription({ ...home, repo: "a/b" }, "the home's"), null, "an open panel leaves it");
-  assert.equal(pageDescription({ ...home, tab: "matrix" }, "the home's"), null, "another view leaves it");
+  assert.equal(pageDescription({ ...home, tab: "methodology" }, "the home's"), null, "another view leaves it");
   const app = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "app.js"), "utf8");
   assert.match(app, /const homeDescription =\s*descriptionMeta && matchRoute\(win\.location\.pathname\)\.route\.id === "ranked" \? descriptionMeta\.getAttribute\("content"\) : null;/,
     "app.js keeps the description the document loaded with, when its first address was /");
@@ -5478,16 +4843,7 @@ test("not-ranked: the insufficient-evidence reason names the methodology's cover
   const unrated = { ...NR_LIST, gated: [] };
   nrView.patchNotRankedBody(root, atReason("/not-ranked/", { notRanked: unrated, methodology: planted }));
   says(container.innerHTML);
-  // compare: the status row and the summary card
   const detail = { ...FLAT_RATED_DETAIL, owner: "acme", name: "tool", rated: false, rank: null, porchlamp: null, unrated_reason: "insufficient_evidence", coverage: 0.42 };
-  const compare = renderCompareTable({
-    persona: "balanced",
-    compareRepos: ["acme/tool", "acme/tool2"],
-    compareDataByRepo: { "acme/tool": { row: detail, evidence: [] }, "acme/tool2": { row: { ...detail, name: "tool2" }, evidence: [] } },
-    methodology: planted,
-  });
-  assert.equal((compare.match(/below the 50% floor/g) || []).length, 4, "two status cells and two summary cards");
-  says(compare);
   // the project panel's banner
   says(renderDrawer({ ...defaultState(), repo: "acme/tool", repoDetailByKey: { "acme/tool": detail }, evidenceByRepo: { "acme/tool": [] }, methodology: planted }));
   // before the methodology has loaded: the reason alone, in the app and nowhere a guessed floor
@@ -5530,7 +4886,6 @@ import { renderSparkbarGroup } from "../components/sparkbar.js";
 import { renderChip } from "../components/chrome.js";
 import { hook } from "../components/fill.js";
 import { repoFactsFrom } from "../livecheck.js";
-import { renderDeltaList } from "../views/configure.js";
 import { renderFilteredEmpty } from "../views/leaderboard.js";
 
 //: Text with every character escape.js turns into an entity (and no "/", which an owner/name key splits on), and the
@@ -5556,16 +4911,10 @@ const ESCAPING_MODULES = {
     const state = { ...defaultState(), snapshot: { snapshot_id: "2026-10-14" }, liveCheckByKey: { "acme/widget": { status: "done", outcome } } };
     return renderNotInSnapshot(state, "acme/widget");
   },
-  "components/scatter.js": () =>
-    renderScatterSvg([{ owner: MARKUP, name: "n", quadrant: "Sweet Spot", friction: 50, leverage: 50, stars_audited: 1000 }], { viewBox: "0 0 100 100" }),
   "components/sparkbar.js": () => renderSparkbarGroup([{ id: "responsiveness", label: MARKUP, score: 50, coverage: 1 }]),
   "components/table.js": () => repoLinkHtml({ owner: MARKUP, name: "n" }),
-  "views/compare.js": () =>
-    renderCompareShell({ ...defaultState(), tab: "compare", compareRepos: [], compareQuery: "a", compareSearchResults: [{ owner: MARKUP, name: "n", ecosystem: "pypi" }] }),
-  "views/configure.js": () => renderDeltaList({ rows: [{ owner: MARKUP, name: "n", rank: 1, balanced_rank: 3 }] }),
   "views/drawer.js": () => renderDrawer({ ...defaultState(), repo: `${MARKUP}/n`, repoDetailError: { endpoint: "/v1/x", status: 500, detail: "" } }),
   "views/leaderboard.js": () => renderFilteredEmpty(MARKUP, "", "notranked", "ranked"),
-  "views/matrix.js": () => renderHoverCard({ owner: MARKUP, name: "n", quadrant: "Sweet Spot", friction: 50, leverage: 50, stars_audited: 1000 }),
   "views/methodology.js": () => inlineCodeHtml(MARKUP),
   "views/notfound.js": () => renderNotFoundShell({ ...defaultState(), tab: "notfound", missingPath: `/${MARKUP}` }),
   "views/notranked.js": () =>
@@ -5797,28 +5146,6 @@ test("DEF-11: not-ranked reason list items carry tabindex=0 for keyboard accessi
   assert.match(html, /<li data-owner="[^"]+" data-name="[^"]+" tabindex="0">/);
 });
 
-test("DEF-12 & DEF-16: compare search combobox ARIA, human-readable rubric badge, and formatted raw parameter values", () => {
-  assert.equal(copy.COMPARE_DIRECTION_ENUM, "categorical rubric");
-  const compareHtml = renderCompareShell({
-    ...defaultState(),
-    tab: "compare",
-    compareRepos: ["a/one", "b/two"],
-    compareQuery: "py",
-    compareSearchResults: [{ owner: "psf", name: "requests", ecosystem: "pypi" }],
-  });
-  assert.match(compareHtml, /role="combobox"[^>]*aria-expanded="true"[^>]*aria-controls="compare-search-results"/);
-  assert.match(compareHtml, /id="compare-search-results"[^>]*role="listbox"/);
-  assert.match(compareHtml, /role="option"/);
-
-  assert.equal(formatCompareValue("ttfhr_hours", 0.35), "0.4 hours (0 days)");
-  assert.equal(formatCompareValue("gr14_ghost_rate", 0.043478), "4.3%");
-  assert.equal(formatCompareValue("downloads_monthly", 164729285), "164.7 million downloads a month");
-  assert.equal(formatCompareValue("openssf_criticality", 0.72894), "0.73");
-  assert.equal(formatCompareValue("legal_ip", "DCO"), "Sign-off on commits (DCO)");
-  assert.equal(formatCompareValue("ai_posture", "REGULATED"), "Written AI policy");
-  assert.equal(formatCompareValue("promotion_ladder", "AD_HOC"), "No written path to becoming a maintainer");
-});
-
 test("DEF-14: keymap overlay table includes sr-only column headers", () => {
   const html = renderKeymapOverlay();
   assert.match(html, /<thead class="sr-only"><tr><th scope="col">Shortcut<\/th><th scope="col">Action<\/th><\/tr><\/thead>/);
@@ -5832,8 +5159,6 @@ test("DEF-15: form controls carry id/name and adjacent badge/count spans include
   const quadHtml = renderQuadrant("Sweet Spot");
   assert.match(quadHtml, /<\/span> Sweet Spot<\/span>/);
 
-  const cfgPagerHtml = renderConfigurePager(1, 25, 100);
-  assert.match(cfgPagerHtml, /id="configure-pager-size-select" name="page_size"/);
 });
 
 test("DEF-17: First Pull Requests h2 sections carry .fpr-h2 styling class", () => {
@@ -5841,13 +5166,6 @@ test("DEF-17: First Pull Requests h2 sections carry .fpr-h2 styling class", () =
   assert.match(html, /<h2 class="report-h2 fpr-h2" id="how-measured">/);
   assert.match(html, /<h2 class="report-h2 fpr-h2" id="not-covered">/);
   assert.match(html, /<h2 class="report-h2 fpr-h2" id="cite">/);
-});
-
-test("DEF-18: configure initial Balanced preset label & suspicion flag humanization", () => {
-  assert.equal(activePresetForWeights(BALANCED_WEIGHTS), "balanced");
-  const cfgHtml = renderConfigureShell({ ...defaultState(), tab: "configure" });
-  assert.match(cfgHtml, /data-weight-preset="balanced" aria-pressed="true"/);
-  assert.match(cfgHtml, /data-weight-mode-label="true">Balanced<\/p>/);
 });
 
 test("HC-006 & Shields: curated hub summary strip and Shields.io live endpoint badge render cleanly without FAQ boilerplate", () => {

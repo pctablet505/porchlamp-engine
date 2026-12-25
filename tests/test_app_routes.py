@@ -89,6 +89,20 @@ _FRAME_IDS = (
 _ASSET_URL = re.compile(r'<(?:link rel="(?:icon|stylesheet)"[^>]*href|script[^>]*src|img[^>]*src)="([^"]*)"')
 
 
+def test_the_export_reads_the_retired_addresses_the_app_sends_on(tmp_path, monkeypatch):
+    script = "const m = await import(process.argv[1]); process.stdout.write(JSON.stringify(m.RETIRED_PATHS));"
+    ran = subprocess.run(
+        [_node(), "--input-type=module", "-e", script, (WEB_APP / "routes.js").as_uri()],
+        capture_output=True, text=True, timeout=60, check=True,
+    )
+    assert export_static.retired_paths() == json.loads(ran.stdout)
+    broken = tmp_path / "routes.js"
+    broken.write_text(export_static.ROUTES_JS.read_text(encoding="utf-8").replace("RETIRED_PATHS", "OLD_PATHS"), encoding="utf-8")
+    monkeypatch.setattr(export_static, "ROUTES_JS", broken)
+    with pytest.raises(SystemExit, match="no RETIRED_PATHS line"):
+        export_static.retired_paths()
+
+
 def _page(name: str) -> str:
     return (WEB_APP / name).read_text(encoding="utf-8")
 
@@ -124,10 +138,10 @@ def test_a_project_panel_and_the_project_s_own_page_have_one_title():
 @pytest.fixture()
 def preview(tmp_path):
     site = tmp_path / "site"
-    (site / "matrix").mkdir(parents=True)
+    (site / "methodology").mkdir(parents=True)
     (site / "data").mkdir()
     (site / "index.html").write_text("home", encoding="utf-8")
-    (site / "matrix" / "index.html").write_text("matrix view", encoding="utf-8")
+    (site / "methodology" / "index.html").write_text("methodology view", encoding="utf-8")
     (site / "404.html").write_text("the app", encoding="utf-8")
     handler = functools.partial(_serve_script().StaticSiteHandler, directory=str(site))
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -148,7 +162,7 @@ def preview(tmp_path):
 
 def test_the_site_preview_answers_addresses_the_way_github_pages_does(preview):
     assert preview("/") == (200, "", "home")
-    assert preview("/matrix/") == (200, "", "matrix view")
-    assert preview("/matrix")[:2] == (301, "/matrix/")  # a directory's address without its closing slash
+    assert preview("/methodology/") == (200, "", "methodology view")
+    assert preview("/methodology")[:2] == (301, "/methodology/")  # a directory's address without its closing slash
     assert preview("/projects/acme/widget/") == (404, "", "the app")  # no file: 404.html, where the app opens the panel
     assert preview("/data/") == (404, "", "the app")  # a directory without index.html is not listed

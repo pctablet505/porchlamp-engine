@@ -177,7 +177,7 @@ input.control::placeholder {
   display: block;
 }
 
-/* ---- Primary nav (06 §2 Leaderboard/Matrix/Compare/Configure/Methodology) ---- */
+/* ---- Primary nav ---- */
 .app-primary-nav {
   position: sticky;
   top: var(--header-height);
@@ -1244,7 +1244,6 @@ input.control::placeholder {
   flex-shrink: 0;
 }
 
-.drawer-compare-btn,
 .drawer-github-link,
 .drawer [data-drawer-close] {
   display: inline-flex;
@@ -1264,7 +1263,6 @@ input.control::placeholder {
   text-decoration: none;
 }
 
-.drawer-compare-btn:hover,
 .drawer-github-link:hover {
   background: var(--bg-surface-hover);
 }

@@ -17,103 +17,14 @@
 
 import { parseRepoSlug } from "./livecheck.js";
 import * as copy from "./copy.js";
-import { matchRoute, projectPath, routeById, routePath, routeTitle, routeView, routesOfView } from "./routes.js";
+import {
+  RETIRED_PATHS, matchRoute, projectPath, retiredPath, routeById, routePath, routeTitle, routeView, routesOfView,
+} from "./routes.js";
 
 //: The page sizes the pagination control offers. Mirrors
 //: `porchlamp.serve.contract.LEADERBOARD_PAGE_SIZES`.
 export const PAGE_SIZES = Object.freeze([20, 50, 100, 500, 1000]);
 export const DEFAULT_PAGE_SIZE = 20;
-
-// --------------------------------------------------------------------- //
-// `tab` holds four primary-screen values ("matrix" | "compare" |
-// "configure" | "methodology") alongside the "ranked" | "notranked"
-// Leaderboard sub-tabs — the "Primary tabs" bar (06 §2) treats
-// "ranked"/"notranked" as both belonging to one "Leaderboard" tab. `w=`
-// and `cmp=` are the two extra URL-owned fields.
-// --------------------------------------------------------------------- //
-
-//: The five pillars, in the fixed D-AGG-1 order — also the order `w=` uses.
-export const PILLAR_IDS = Object.freeze(["responsiveness", "criticality", "governance", "rigor", "accessibility"]);
-//: D-AGG-1's balanced weights — Configure's own starting point/reset target.
-export const BALANCED_WEIGHTS = Object.freeze({
-  responsiveness: 0.25,
-  criticality: 0.25,
-  governance: 0.2,
-  rigor: 0.15,
-  accessibility: 0.15,
-});
-//: The five persona presets (`porchlamp.core.constants.PERSONA_PRESETS`,
-//: transcribed — Configure's preset BUTTONS start a custom vector from one
-//: of these, but the result is immediately relabelled "custom" (U-11): a
-//: preset button is a starting point, not a mode switch back to a persona).
-export const PERSONA_PRESET_WEIGHTS = Object.freeze({
-  balanced: BALANCED_WEIGHTS,
-  first_timer: Object.freeze({ responsiveness: 0.35, criticality: 0.1, governance: 0.15, rigor: 0.1, accessibility: 0.3 }),
-  career_capital: Object.freeze({ responsiveness: 0.2, criticality: 0.35, governance: 0.15, rigor: 0.1, accessibility: 0.2 }),
-  senior_systems: Object.freeze({ responsiveness: 0.15, criticality: 0.35, governance: 0.25, rigor: 0.2, accessibility: 0.05 }),
-  ai_assisted: Object.freeze({ responsiveness: 0.2, criticality: 0.2, governance: 0.15, rigor: 0.35, accessibility: 0.1 }),
-});
-//: The four quadrant ids Matrix's `1`-`4` keys toggle, in that key order.
-export const MATRIX_QUADRANTS = Object.freeze(["Sweet Spot", "Crucible", "Nursery", "Graveyard"]);
-//: Screen E: 2..4 repositories may be compared at once (06 §3 E).
-export const COMPARE_MIN = 2;
-export const COMPARE_MAX = 4;
-
-/**
- * `w=` URL serialisation (06 §3 D leaves the exact shape to the
- * frontend): five comma-separated fractions in
- * `PILLAR_IDS` order, e.g. `w=0.3,0.2,0.2,0.2,0.1`. Returns `null` for a
- * malformed or wrong-length value (the caller falls back to
- * `BALANCED_WEIGHTS`) — never throws on a hand-edited URL.
- */
-export function parseWeightsParam(value) {
-  if (!value) return null;
-  const rawParts = value.split(",");
-  if (rawParts.some((p) => p.trim() === "")) return null;
-  const parts = rawParts.map(Number);
-  if (parts.length !== PILLAR_IDS.length || parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
-  const sum = parts.reduce((a, b) => a + b, 0);
-  if (Math.abs(sum - 1) > 1e-6) return null;
-  const weights = {};
-  PILLAR_IDS.forEach((pillar, i) => {
-    weights[pillar] = parts[i];
-  });
-  return weights;
-}
-
-export function serializeWeightsParam(weights) {
-  return PILLAR_IDS.map((p) => {
-    const n = weights[p];
-    // Trim float noise (e.g. 0.30000000000000004) without losing precision
-    // real proportional normalisation needs — 8 significant decimals is
-    // far below where two DIFFERENT weight vectors could ever collide.
-    return Math.round(n * 1e8) / 1e8;
-  }).join(",");
-}
-
-/**
- * `cmp=` URL serialisation: comma-separated `owner/name` pairs (06 §3 E:
- * "URL `cmp=a/b,c/d`").
- */
-export function parseCompareParam(value) {
-  if (!value) return [];
-  const validRepoRegex = /^[a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+$/;
-  const seen = new Set();
-  const result = [];
-  for (const s of value.split(",")) {
-    const trimmed = s.trim();
-    if (trimmed && validRepoRegex.test(trimmed) && !seen.has(trimmed)) {
-      seen.add(trimmed);
-      result.push(trimmed);
-      if (result.length >= COMPARE_MAX) break;
-    }
-  }
-  return result;
-}
-
-export function serializeCompareParam(repos) {
-  return repos.join(",");
-}
 
 /**
  * Normalise a repository parameter (`"owner/name"`, a `.git`-suffixed name,
@@ -146,37 +57,9 @@ export function defaultState() {
     rankedPage: 1,
     rankedPageSize: DEFAULT_PAGE_SIZE,
     leaderboardSignature: null,
-    tab: "ranked", // a routes.js view: "ranked" | "notranked" | "matrix" | "compare" | "configure" | "methodology" | "report" | "notfound"
+    tab: "ranked", // a routes.js view: "ranked" | "notranked" | "methodology" | "report" | "notfound"
     repo: null, // "owner/name" | null: the open side panel, at /projects/<owner>/<name>/
     missingPath: null, // the address a "notfound" view answers (kept, so the address stays what was asked for)
-    theme: "system", // the theme in force, as theme-init.js applied it: "system" | "light" | "dark"
-
-    // ----------------------------------------------------------- Matrix (B)
-    matrix: null, // the MatrixResponse
-    matrixLoading: false,
-    matrixError: null,
-    // All four quadrants visible by default; `1`-`4` toggle one off/on.
-    matrixQuadrantsHidden: {}, // { [quadrantName]: true } for a HIDDEN quadrant
-    matrixView: { x: 0, y: 0, scale: 1 }, // pan/zoom transform (SVG viewBox offset + scale)
-    matrixFocusedKey: null, // "owner/name" — keyboard focus / hover, drives the hover card
-    matrixHoveredKey: null,
-
-    // ------------------------------------------------ Configure weights (D)
-    weights: { ...BALANCED_WEIGHTS },
-    weightLocks: { responsiveness: false, criticality: false, governance: false, rigor: false, accessibility: false },
-    reproject: null, // the ReprojectResponse for the CURRENT `weights`
-    reprojectLoading: false, // true only before the FIRST reproject response for this weight vector lands
-    reprojectRefetching: false, // true while a slider drag is debounced/in-flight and stale rows are shown greyed
-    reprojectError: null,
-    configurePage: 1,
-    configurePageSize: DEFAULT_PAGE_SIZE,
-    configureSort: "rank", // client-side only (the whole reproject result is already in memory) — not URL-persisted
-
-    // --------------------------------------------------------- Compare (E)
-    compareRepos: [], // ["owner/name", ...], 2..COMPARE_MAX, order = display/chip order
-    compareQuery: "", // the picker's search text
-    compareSearchResults: [], // [{ owner, name, ecosystem, kind: "rated"|"gated"|"unrated" }]
-    compareDataByRepo: {}, // "owner/name" -> { kind, row, evidence, loading, error }
 
     // ----------------------------------------------------- Methodology (F)
     methodology: null,
@@ -224,7 +107,7 @@ export function defaultState() {
     evidenceError: null, // { endpoint, status } for the CURRENTLY open repo's evidence, if it failed
 
     // The drawer's record fetch (GET /v1/porchlamp/repos/{o}/{n}), independent
-    // of which screen (Leaderboard/Matrix/Compare/Configure) opened it --
+    // of which screen opened it --
     // the single source `views/drawer.js::findRow` consults.
     repoDetailByKey: {}, // "owner/name" -> the flat RepoDetailResponse (kind is derived client-side, views/drawer.js::classifyKind)
     repoDetailLoading: false,
@@ -288,19 +171,6 @@ const QUERY_FIELDS = Object.freeze({
       return PAGE_SIZES.includes(n) ? { pageSize: n } : null;
     },
     write: (state) => (state.pageSize && state.pageSize !== DEFAULT_PAGE_SIZE ? String(state.pageSize) : null),
-  },
-  w: {
-    read: (value) => {
-      const weights = parseWeightsParam(value);
-      return weights ? { weights } : null;
-    },
-    write: (state) =>
-      state.weights && !weightsEqual(state.weights, BALANCED_WEIGHTS) ? serializeWeightsParam(state.weights) : null,
-  },
-  cmp: {
-    read: (value) => ({ compareRepos: parseCompareParam(value).slice(0, COMPARE_MAX) }),
-    write: (state) =>
-      state.compareRepos && state.compareRepos.length > 0 ? serializeCompareParam(state.compareRepos) : null,
   },
 });
 
@@ -410,18 +280,12 @@ export function routeForState(state) {
   return routeForFields(state.tab, listFieldsOf(state));
 }
 
-/** `route`'s address for `fields` (and `state`, for the fields that are not a list's): its path, then each query
- *  field it reads that is off its default there. */
-function addressAt(route, fields, state = {}) {
+/** `route`'s address for `fields`: its path, then each query field it reads that is off its default there. */
+function addressAt(route, fields) {
   const qs = new URLSearchParams();
   for (const key of route.query) {
-    if (owns(LIST_FIELDS, key)) {
-      const value = fields[key];
-      if (value !== undefined && value !== null && value !== routeDefault(route, key)) qs.set(key, String(value));
-    } else {
-      const value = QUERY_FIELDS[key].write(state);
-      if (value !== null) qs.set(key, value);
-    }
+    const value = fields[key];
+    if (value !== undefined && value !== null && value !== routeDefault(route, key)) qs.set(key, String(value));
   }
   const query = qs.toString();
   return routePath(route.id, { page: fields.page ?? 1 }) + (query ? `?${query}` : "");
@@ -430,14 +294,18 @@ function addressAt(route, fields, state = {}) {
 /**
  * The state an address names (routes.js): the route's view as `tab`; for a list's own address, the fields its path
  * fixes and its defaults; for a project's address, its side panel (`repo`, as written) over the leaderboard; for an
- * address no route claims, the "notfound" view and that address (`missingPath`). The query fields the route reads
+ * address no route claims, the "notfound" view and that address (`missingPath`; an old comparison's keeps its query,
+ * which names the projects that view lists: `comparedProjects`). The query fields the route reads
  * come back too; any other field is ignored. Only what the address names is returned: the caller starts from the
  * defaults.
  */
 export function parseLocation(pathname, search = "") {
   const match = matchRoute(pathname);
   const { route } = match;
-  if (route.id === "notfound") return { tab: "notfound", missingPath: String(pathname || "/") };
+  if (route.id === "notfound") {
+    const path = String(pathname || "/");
+    return { tab: "notfound", missingPath: retiredPath(path) === RETIRED_PATHS.compare ? path + String(search || "") : path };
+  }
   if (route.id === "project") return { tab: "ranked", repo: `${match.owner}/${match.name}`, ...parseQuery(search, route.query) };
   const named = {};
   for (const key of Object.keys(route.defaults || {})) named[LIST_FIELDS[key].state] = route.defaults[key];
@@ -461,7 +329,7 @@ export function serializeLocation(state) {
   if (state.tab === "notfound") return state.missingPath || "/";
   const route = routeForState(state);
   if (!route) return "/";
-  return addressAt(route, listFieldsOf(state), state);
+  return addressAt(route, listFieldsOf(state));
 }
 
 /** The list fields an address names itself, by query-field name: those its path fixes, its page, and those its query
@@ -510,17 +378,42 @@ export function stateFromLocation(pathname, search = "", historyState = null) {
   return { ...view, repo };
 }
 
-//: The values the root's `tab=` query field took before the views had their own paths; each is a routes.js id.
-//: Any other value meant the leaderboard.
-export const VALID_TABS = Object.freeze(["ranked", "notranked", "matrix", "compare", "configure", "methodology"]);
+//: The values the root's `tab=` query field took before the views had their own paths; each is a routes.js id, or a
+//: view the site no longer has (routes.js `RETIRED_PATHS`). Any other value meant the leaderboard.
+export const VALID_TABS = Object.freeze(["ranked", "notranked", "methodology"]);
+
+/** The projects an old comparison's address names (`/compare/?cmp=owner/name,owner/name`), `{ owner, name }` each, once
+ *  and in its order; none for any other address. */
+export function comparedProjects(address) {
+  const named = new URLSearchParams(String(address || "").split("?")[1] || "").get("cmp") || "";
+  const projects = new Map();
+  for (const key of named.split(",")) {
+    const project = projectOf(key.trim());
+    if (project && !projects.has(key.trim().toLowerCase())) projects.set(key.trim().toLowerCase(), project);
+  }
+  return [...projects.values()];
+}
+
+/**
+ * Where a link to a view the site no longer has leads, from its `path` (routes.js `RETIRED_PATHS`) and query: a
+ * comparison of one project to that project, one of several to the page that lists them (`/compare/?cmp=…`,
+ * views/notfound.js), and any other to the rankings, with the ecosystem and the search it named.
+ */
+function retiredHref(path, search) {
+  const compared = path === RETIRED_PATHS.compare ? comparedProjects(search) : [];
+  if (compared.length === 1) return projectPath(compared[0].owner, compared[0].name);
+  if (compared.length > 1) return `${path}?cmp=${compared.map(({ owner, name }) => `${owner}/${name}`).join(",")}`;
+  const { ecosystem, query } = parseQuery(search, ["eco", "q"]);
+  return listAddress({ eco: ecosystem, q: query });
+}
 
 /**
  * Where an address that is not a view's own address goes; null when it is one.
  *
  * - The root's old query links, from before the views had paths (indexed, shared and linked from READMEs):
  *   `?tab=<view>` and `#methodology` load that view's address (`load: true`, for `location.replace`), keeping
- *   every query field that view reads (a field it cannot use, such as a lens on the matrix, is left out, so
- *   the reader lands on the view's one address). `?repo=owner/name` opens that project's side panel where it
+ *   every query field that view reads (a field it cannot use, such as a sort on the not-ranked list, is left out,
+ *   so the reader lands on the view's one address). `?repo=owner/name` opens that project's side panel where it
  *   is (`load: false`): over the view `tab=` named, at the panel's address `href`, with `under` the address of
  *   the view below it and `repo` the project as the link spelled it (`historyEntryFor`).
  * - A project address in another letter case loads the lower-case one, where the export writes the page.
@@ -528,9 +421,17 @@ export const VALID_TABS = Object.freeze(["ranked", "notranked", "matrix", "compa
  *   `/?persona=first_timer&eco=go`, `/?page=3&page_size=100`, `/rust/?persona=first_timer`) loads that route's
  *   address, keeping the other fields; a field the address leaves out takes the new route's default.
  *
+ * - The address of a view the site no longer has, in its own form (`/matrix/`) or the root's (`?tab=matrix`), loads
+ *   what answers it now (`retiredHref`); a comparison of several projects stays, and lists them.
+ *
  * An address that is loaded keeps its fragment (`?tab=methodology#gates` lands on `/methodology/#gates`).
  */
 export function redirectTarget(pathname, search = "", hash = "") {
+  const retired = retiredPath(pathname);
+  if (retired) {
+    const href = retiredHref(retired, search);
+    return href.startsWith(retired) ? null : { href, load: true };
+  }
   const match = matchRoute(pathname);
   const fragment = hash && hash !== "#methodology" ? String(hash) : "";
   if (match.route.id === "project") {
@@ -541,6 +442,9 @@ export function redirectTarget(pathname, search = "", hash = "") {
   const qs = new URLSearchParams(String(search || "").replace(/^\?/, ""));
   if (match.route.id === "ranked" && (hash === "#methodology" || qs.has("tab") || qs.has("repo"))) {
     if (hash === "#methodology") return { href: routePath("methodology"), load: true };
+    if (owns(RETIRED_PATHS, qs.get("tab")) && !qs.has("repo")) {
+      return { href: retiredHref(RETIRED_PATHS[qs.get("tab")], search), load: true };
+    }
     const tab = VALID_TABS.includes(qs.get("tab")) ? qs.get("tab") : "ranked";
     const view = { ...defaultState(), tab, ...parseQuery(search, routeById(tab).query) };
     const under = tab === "ranked" ? listAddress(namedListFields(match, search)) : serializeLocation(view);
@@ -746,10 +650,6 @@ function reasonListTitleSlots(route, state) {
   return { list: copy.NOT_RANKED_LIST_NAMES[route.fixed.reason], page_of: pageOf };
 }
 
-export function weightsEqual(a, b) {
-  return PILLAR_IDS.every((p) => Math.abs((a[p] ?? 0) - (b[p] ?? 0)) < 1e-9);
-}
-
 /** The exact key identifying which request a leaderboard payload answers — used to validate the prefetch cache and to detect a stale in-flight response. */
 export function requestSignature(state) {
   const sort = state.tab === "ranked" ? state.sort : (state.rankedSort ?? state.sort);
@@ -881,9 +781,6 @@ export function reduce(state, action) {
             rankedSort: DEFAULT_SORT,
             notRankedPage: 1,
             notRankedPageSize: DEFAULT_PAGE_SIZE,
-            configurePage: 1,
-            configurePageSize: DEFAULT_PAGE_SIZE,
-            configureSort: "rank",
           }
         : {};
       const tabSync = {};
@@ -894,10 +791,6 @@ export function reduce(state, action) {
       } else if (nextTab === "notranked") {
         if (payload.page !== undefined) tabSync.notRankedPage = payload.page;
         if (payload.pageSize !== undefined) tabSync.notRankedPageSize = payload.pageSize;
-      } else if (nextTab === "configure") {
-        if (payload.page !== undefined) tabSync.configurePage = payload.page;
-        if (payload.pageSize !== undefined) tabSync.configurePageSize = payload.pageSize;
-        if (payload.sort !== undefined) tabSync.configureSort = payload.sort;
       }
       // A lens, an ecosystem or a search chosen on a list by reason leaves the list for the whole not-ranked list
       // (`/not-ranked/?…`), at its own page size: the list's address fixes all three.
@@ -945,7 +838,6 @@ export function reduce(state, action) {
           : filterChanged
             ? {
                 notRankedPage: 1,
-                configurePage: 1,
                 rankedPage: 1,
                 ...(payload.page === undefined ? { page: 1 } : {}),
               }
@@ -1007,15 +899,6 @@ export function reduce(state, action) {
           page: state.notRankedPage,
           pageSize: state.notRankedPageSize,
           sort: DEFAULT_SORT,
-        };
-      }
-      if (action.tab === "configure") {
-        return {
-          ...state,
-          tab: action.tab,
-          page: state.configurePage,
-          pageSize: state.configurePageSize,
-          sort: state.configureSort || "rank",
         };
       }
       if (action.tab === "ranked") {
@@ -1082,8 +965,6 @@ export function reduce(state, action) {
         evidenceError: null,
         repoDetailError: null,
       };
-    case "SET_THEME":
-      return { ...state, theme: action.theme };
     case "SET_CURSOR":
       return { ...state, selectedRepoKey: action.key };
     case "TOGGLE_KEYMAP":
@@ -1187,84 +1068,6 @@ export function reduce(state, action) {
       return { ...state, liveReplyByKey: next };
     }
 
-    // ------------------------------------------------------------ Matrix (B)
-    case "MATRIX_LOADING":
-      return { ...state, matrixLoading: true, matrixError: null };
-    case "MATRIX_OK":
-      return { ...state, matrixLoading: false, matrix: action.data, matrixError: null };
-    case "MATRIX_ERROR":
-      return { ...state, matrixLoading: false, matrixError: action.error };
-    case "MATRIX_TOGGLE_QUADRANT": {
-      const hidden = { ...state.matrixQuadrantsHidden };
-      if (hidden[action.quadrant]) delete hidden[action.quadrant];
-      else hidden[action.quadrant] = true;
-      return { ...state, matrixQuadrantsHidden: hidden };
-    }
-    case "MATRIX_SET_VIEW":
-      return { ...state, matrixView: action.view };
-    case "MATRIX_RESET_VIEW":
-      return { ...state, matrixView: { x: 0, y: 0, scale: 1 } };
-    case "MATRIX_SET_FOCUS":
-      return { ...state, matrixFocusedKey: action.key };
-    case "MATRIX_SET_HOVER":
-      return { ...state, matrixHoveredKey: action.key };
-
-    // -------------------------------------------------- Configure weights (D)
-    case "SET_WEIGHTS":
-      return { ...state, weights: action.weights, configurePage: 1, page: 1 };
-    case "TOGGLE_WEIGHT_LOCK":
-      return { ...state, weightLocks: { ...state.weightLocks, [action.pillar]: !state.weightLocks[action.pillar] } };
-    case "SET_CONFIGURE_SORT":
-      return { ...state, configureSort: action.sort, configurePage: 1, sort: action.sort, page: 1 };
-    case "SET_CONFIGURE_PAGE":
-      return { ...state, configurePage: action.page, page: action.page };
-    case "SET_CONFIGURE_PAGE_SIZE": {
-      const nextPage = action.page ?? 1;
-      return {
-        ...state,
-        configurePageSize: action.pageSize,
-        configurePage: nextPage,
-        pageSize: action.pageSize,
-        page: nextPage,
-      };
-    }
-    case "REPROJECT_LOADING":
-      return { ...state, reprojectLoading: !state.reproject, reprojectRefetching: !!state.reproject, reprojectError: null };
-    case "REPROJECT_OK":
-      return { ...state, reprojectLoading: false, reprojectRefetching: false, reproject: action.data, reprojectError: null };
-    case "REPROJECT_ERROR":
-      return { ...state, reprojectLoading: false, reprojectRefetching: false, reprojectError: action.error };
-
-    // ----------------------------------------------------------- Compare (E)
-    case "COMPARE_SET_QUERY":
-      return { ...state, compareQuery: action.query };
-    case "COMPARE_SET_RESULTS":
-      return { ...state, compareSearchResults: action.results };
-    case "COMPARE_ADD_REPO":
-      if (state.compareRepos.includes(action.key) || state.compareRepos.length >= COMPARE_MAX) return state;
-      return { ...state, compareRepos: [...state.compareRepos, action.key], compareQuery: "", compareSearchResults: [] };
-    case "COMPARE_REMOVE_REPO":
-      return {
-        ...state,
-        compareRepos: state.compareRepos.filter((k) => k !== action.key),
-        compareDataByRepo: Object.fromEntries(Object.entries(state.compareDataByRepo).filter(([k]) => k !== action.key)),
-      };
-    case "COMPARE_REPO_LOADING":
-      return {
-        ...state,
-        compareDataByRepo: { ...state.compareDataByRepo, [action.key]: { ...(state.compareDataByRepo[action.key] || {}), loading: true, error: null } },
-      };
-    case "COMPARE_REPO_OK":
-      return {
-        ...state,
-        compareDataByRepo: { ...state.compareDataByRepo, [action.key]: { ...action.data, loading: false, error: null } },
-      };
-    case "COMPARE_REPO_ERROR":
-      return {
-        ...state,
-        compareDataByRepo: { ...state.compareDataByRepo, [action.key]: { ...(state.compareDataByRepo[action.key] || {}), loading: false, error: action.error } },
-      };
-
     // ------------------------------------------------------- Methodology (F)
     case "METHODOLOGY_LOADING":
       return { ...state, methodologyLoading: true, methodologyError: null };
@@ -1302,10 +1105,6 @@ export function createStore(initial = {}) {
   } else if (state.tab === "notranked") {
     state.notRankedPage = state.page;
     state.notRankedPageSize = state.pageSize;
-  } else if (state.tab === "configure") {
-    state.configurePage = state.page;
-    state.configurePageSize = state.pageSize;
-    state.configureSort = state.sort;
   }
   if (isValidRepoKey(state.repo)) {
     state.repoDetailLoading = true;

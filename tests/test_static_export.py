@@ -13,7 +13,6 @@ import json
 import re
 import os
 import shutil
-import sqlite3
 import sys
 from pathlib import Path
 
@@ -22,7 +21,7 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))  # serve.helpers -> store.helpers
 
-from serve.helpers import ROUTED_PAIR_OWNER, SNAPSHOT_ID, build_snapshot, finalize, fresh_db  # noqa: E402
+from serve.helpers import SNAPSHOT_ID, build_snapshot, finalize, fresh_db  # noqa: E402
 
 
 def _load_script(name: str):
@@ -45,10 +44,6 @@ _FIXTURE_CATCHES = (
     "sort order ignored",
     "ecosystem filter ignored",
     "repo looked up in the wrong bucket",
-    "custom tie groups keep singletons",
-    # The fixture's 1.0000000000000002 rounds to 1 at RATIO_DECIMALS, so the clamp's mutant has nothing to show here;
-    # the rounding's mutant shows the 0.9000000000000001 the API rounds away.
-    "custom coverage not rounded as the API rounds it",
 )
 
 
@@ -61,9 +56,7 @@ def site(tmp_path_factory):
     tmp = tmp_path_factory.mktemp("static")
     db = tmp / "db.sqlite"
     conn = fresh_db(db)
-    # The pair is a repository routed off-platform that clears the coverage floor
-    # (so the static reprojection could rank it) and its unrouted twin.
-    build_snapshot(conn, db, with_routed_pair=True, with_full_coverage_repo=True)
+    build_snapshot(conn, db)
     # The helpers write every row as "python"; with one ecosystem the filter is a no-op.
     conn.execute("UPDATE repositories SET ecosystem = 'rust' WHERE snapshot_id = ? AND rowid % 3 = 0", (SNAPSHOT_ID,))
     conn.commit()
@@ -83,33 +76,6 @@ def test_every_static_answer_is_the_apis(site):
     assert missing == [], f"mutant targets absent from api.js: {missing}"
     survived = [name for name in _FIXTURE_CATCHES if not result["mutants"][name]]
     assert survived == [], f"the parity check cannot see: {survived}"
-
-
-def test_static_reproject_export_holds_no_routed_repo(site):
-    """The browser's custom-weights reprojection ranks every row of
-    ``reproject.json``, so a repository routed off-platform must not be in
-    it. The snapshot holds one that clears the coverage floor (and the
-    comparison with the API above runs on it) and its unrouted twin."""
-    db, out = site
-    reproject = json.loads((out / "data" / SNAPSHOT_ID / "reproject.json").read_text(encoding="utf-8"))
-    exported = {(row["owner"], row["name"]) for row in reproject["rows"]}
-
-    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    routed = conn.execute(
-        "SELECT owner, name, c_responsiveness, c_criticality, c_governance, c_rigor, c_accessibility "
-        "FROM repositories WHERE snapshot_id = ? AND eligible = 1 AND routed = 'off_platform'", (SNAPSHOT_ID,),
-    ).fetchall()
-    twins = conn.execute(
-        "SELECT owner, name FROM repositories WHERE snapshot_id = ? AND owner = ? AND routed IS NULL",
-        (SNAPSHOT_ID, ROUTED_PAIR_OWNER),
-    ).fetchall()
-    conn.close()
-
-    balanced = (0.25, 0.25, 0.20, 0.15, 0.15)
-    clearing = [(o, n) for o, n, *coverages in routed if sum(w * c for w, c in zip(balanced, coverages)) >= 0.60]
-    assert clearing, "the snapshot must hold a routed repository that clears the floor, or this test proves nothing"
-    assert {(o, n) for o, n, *_ in routed}.isdisjoint(exported)
-    assert len(twins) == 1 and tuple(twins[0]) in exported
 
 
 def test_a_mutant_is_not_credited_with_what_the_site_already_gets_wrong(site, tmp_path, monkeypatch):
@@ -186,7 +152,7 @@ def test_the_export_writes_the_app_s_page_at_every_view_s_address_and_404_html(s
     # the list views (a route with ``fixed``: the leaderboard at a preset) are tests/test_list_views.py's
     views = [route for route in export_static.app_routes()
              if route["shell"] and not route.get("fixed") and route["id"] not in export_static.VIEWS_WRITTEN_ELSEWHERE]
-    assert [route["path"] for route in views] == ["/", "/not-ranked/", "/matrix/", "/compare/", "/weights/", "/methodology/"]
+    assert [route["path"] for route in views] == ["/", "/not-ranked/", "/methodology/"]
     # the report's page has a head of its own and needs the stats file (tests/test_report_pages.py): without it, the
     # report's address is answered by 404.html, where the app says the report did not load
     assert [r["id"] for r in export_static.app_routes()
@@ -217,6 +183,45 @@ def test_the_export_writes_the_app_s_page_at_every_view_s_address_and_404_html(s
         urls = re.findall(r'<(?:link rel="(?:icon|stylesheet)"[^>]*href|script[^>]*src|img[^>]*src)="([^"]*)"', page.read_text(encoding="utf-8"))
         assert len(urls) >= 6, (page, urls)
         assert all(url.startswith("/") and not url.startswith("//") for url in urls), (page, urls)
+
+
+def test_the_export_keeps_a_page_at_every_retired_address(site):
+    """Saved links to three views the site no longer has: each address keeps the app's page (which sends its reader on,
+    web/app/tests/unit.test.mjs), with the home page's title and canonical address, and out of the sitemap. No route
+    claims one of these addresses, and the checker sees a page that is gone or points elsewhere."""
+    db, out = site
+    retired = export_static.retired_paths()
+    assert retired == {"matrix": "/matrix/", "compare": "/compare/", "configure": "/weights/"}
+    assert not set(retired.values()) & {route["path"] for route in export_static.app_routes()}
+    home = next(route for route in export_static.app_routes() if route["id"] == "ranked")
+    listed = (out / "sitemap-pages.xml").read_text(encoding="utf-8")
+    for address in retired.values():
+        page = (out / address.strip("/") / "index.html").read_text(encoding="utf-8")
+        assert _undraw(page) == export_static.view_page(home), address
+        assert re.findall(r'<link rel="canonical" href="([^"]*)">', page) == ["https://porchlamp.org/"], address
+        assert '<script type="module" src="/app.js"></script>' in page, address
+        assert address not in listed, address
+
+
+def test_the_checker_sees_a_retired_address_without_its_page_or_with_a_link_and_a_changed_matrix_file(site, tmp_path):
+    db, out = site
+    broken = tmp_path / "site"
+    shutil.copytree(out, broken)
+    quiet = lambda _line: None  # noqa: E731
+    assert verify_static_export.verify_chrome(db, broken, log=quiet)["errors"] == []
+    (broken / "matrix" / "index.html").unlink()
+    page = broken / "compare" / "index.html"
+    page.write_text(page.read_text(encoding="utf-8").replace('href="https://porchlamp.org/"', 'href="https://porchlamp.org/compare/"'), encoding="utf-8")
+    home = broken / "index.html"
+    home.write_text(home.read_text(encoding="utf-8").replace("</main>", '<a href="/compare/?cmp=a/b">Compare</a></main>'), encoding="utf-8")
+    errors = verify_static_export.verify_chrome(db, broken, log=quiet)["errors"]
+    assert [error.split(":")[0] for error in errors] == [
+        "index.html links to retired addresses", "matrix/index.html is missing", "compare/index.html canonical"], errors
+    # matrix.json is published (llms.txt names it) and no page reads it: the checker compares the file itself
+    matrix = broken / "data" / SNAPSHOT_ID / "matrix.json"
+    matrix.write_text(json.dumps({**json.loads(matrix.read_text(encoding="utf-8")), "excluded_count": -1}), encoding="utf-8")
+    result = verify_static_export.verify(db, broken, quick=True, mutants=False, log=quiet)
+    assert list(result["mismatches"]) == ["matrix.json"], result["mismatches"]
 
 
 def test_answers_past_the_string_limit_are_streamed_not_stringified(tmp_path):

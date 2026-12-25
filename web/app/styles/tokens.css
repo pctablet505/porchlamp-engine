@@ -1,18 +1,10 @@
 /* Design tokens — Porchlamp v2 UI.
  *
- * Source of truth: docs/UI_UX_SPECIFICATION.md §3 (color, type, spacing,
- * radius, elevation, motion), overridden by docs/v2/06-UX-DESIGN.md where
- * the two disagree (06 wins on interaction semantics; it does not restate
- * these token values, so the spec's numbers stand).
+ * The one place that sets a colour, a size, a space, a radius, a shadow or
+ * a motion. The rules they serve are docs/UI_UX_SPECIFICATION.md's. Fonts
+ * are the system's: the site loads none.
  *
- * One deliberate deviation from the spec, required by this packet's rules
- * (no external resources, fonts included): the spec's "Inter" / "JetBrains
- * Mono" font stacks are replaced by system font stacks. Every fallback
- * already listed in the spec's own stack is kept; only the two named
- * webfonts are dropped.
- *
- * Dark is the product's default aesthetic (spec §3: "Dark-Mode First
- * Engineering Aesthetic"). Each themed token is written once, with both
+ * Dark is the default. Each themed token is written once, with both
  * values: `var(--on-light, <light>) var(--on-dark, <dark>)`. Of the two
  * switches, the theme in force has `initial`, so its var() takes the
  * value, and the other is empty, so its var() adds nothing. Bare :root sets
@@ -20,11 +12,9 @@
  * users who have not chosen explicitly, and under [data-theme] so the
  * in-app toggle (T) wins in both directions. (CSS light-dark() would read
  * the same, but it leaves every themed colour unset in browsers before
- * 2024, and the matrix canvas reads the quadrant tokens as plain colours
- * through getComputedStyle.) --text-muted in both themes is tuned to
+ * 2024.) --text-muted in both themes is tuned to
  * clear WCAG AA 4.5:1 against every surface token, including the lightest
- * (elevated) one — the spec's own muted value fails that on measurement,
- * see tests/test_ui_contrast.py.
+ * (elevated) one, see tests/test_ui_contrast.py.
  */
 
 :root {
@@ -56,9 +46,6 @@
   --quad-crucible: var(--on-light, #4f46e5) var(--on-dark, #6366f1);
   --quad-nursery: var(--on-light, #92400e) var(--on-dark, #f59e0b);
   --quad-graveyard: var(--on-light, #b91c1c) var(--on-dark, #ef4444);
-  --quad-sweet-spot-wash: var(--on-light, rgba(6, 95, 70, 0.08)) var(--on-dark, rgba(16, 185, 129, 0.1));
-  --quad-crucible-wash: var(--on-light, rgba(79, 70, 229, 0.08)) var(--on-dark, rgba(99, 102, 241, 0.1));
-  --quad-nursery-wash: var(--on-light, rgba(146, 64, 14, 0.08)) var(--on-dark, rgba(245, 158, 11, 0.1));
   --quad-graveyard-wash: var(--on-light, rgba(185, 28, 28, 0.08)) var(--on-dark, rgba(239, 68, 68, 0.1));
 
   /* Coverage bands */
@@ -70,7 +57,6 @@
   /* Functional accents */
   --accent-cyan: var(--on-light, #155e75) var(--on-dark, #06b6d4);  /* link and label text: 4.5:1 or better on every light surface, the hovered row's included */
   --accent-violet: #8b5cf6;
-  --accent-warning: #dc2626;
   --accent-success: #22c55e;
 
   /* Corpus meter (rated / gated / unrated share of a snapshot).

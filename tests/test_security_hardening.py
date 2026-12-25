@@ -2,8 +2,7 @@
 
 Verifies remediation of the 4 security findings across the Porchlamp repository:
 1. CWE-770 / CWE-400: Bounded request body size (64 KiB) and Content-Length
-   validation on ``POST /v1/porchlamp/reproject`` in both ``scripts/serve_ui_fixtures.py``
-   and ``porchlamp/serve/app.py``.
+   validation on ``POST /v1/porchlamp/reproject`` in ``porchlamp/serve/app.py``.
 2. CWE-693: Mandatory HTTP security headers (``Content-Security-Policy``,
    ``X-Content-Type-Options``, ``X-Frame-Options``, ``Referrer-Policy``,
    ``Permissions-Policy``) on both API and static responses.
@@ -70,35 +69,6 @@ def fastapi_client(tmp_path: Path) -> TestClient:
 # --------------------------------------------------------------------------- #
 # 1. CWE-770 / CWE-400: Request Body Size Cap (64 KiB) & Content-Length       #
 # --------------------------------------------------------------------------- #
-
-
-def test_fixture_server_rejects_oversized_post_body_with_413(fixture_server) -> None:
-    host, port = fixture_server
-    conn = http.client.HTTPConnection(host, port, timeout=5)
-    oversized = b'{"weight_responsiveness":0.2}' + (b" " * (MAX_REQUEST_BODY_BYTES + 100))
-    conn.request(
-        "POST",
-        "/v1/porchlamp/reproject",
-        body=oversized,
-        headers={"Content-Type": "application/json", "Content-Length": str(len(oversized))},
-    )
-    resp = conn.getresponse()
-    body = resp.read().decode("utf-8")
-    conn.close()
-    assert resp.status == 413
-    assert "exceeds" in body
-
-
-def test_fixture_server_rejects_negative_content_length_with_400(fixture_server) -> None:
-    host, port = fixture_server
-    conn = http.client.HTTPConnection(host, port, timeout=5)
-    conn.putrequest("POST", "/v1/porchlamp/reproject")
-    conn.putheader("Content-Type", "application/json")
-    conn.putheader("Content-Length", "-5")
-    conn.endheaders()
-    resp = conn.getresponse()
-    conn.close()
-    assert resp.status == 400
 
 
 def test_fastapi_rejects_oversized_post_body_with_413(fastapi_client: TestClient) -> None:

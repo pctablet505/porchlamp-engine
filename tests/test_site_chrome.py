@@ -79,6 +79,8 @@ def _pages(site: Path) -> dict[str, Page]:
                 pages[path.relative_to(site).as_posix()] = Page(json.dumps({"view": route["view"], "address": address}), "app")
             continue
         pages["index.html" if route["path"] == "/" else route["path"].strip("/") + "/index.html"] = app(route["id"])
+    for address in export_static.retired_paths().values():  # a view the site no longer has: the app sends its reader on
+        pages[address.strip("/") + "/index.html"] = app("notfound")
     pages["404.html"] = app("notfound")
     # /black-holes/ is the app's report view (a route above); its frozen copy is the same view on a page with no app
     pages[REPORT_PAGES[1]] = Page(json.dumps({"view": "report"}), "page")
@@ -204,7 +206,7 @@ def test_every_page_carries_the_header_nav_and_footer_chrome_js_draws(built, tmp
     expected = _expected_chrome(site, pages, tmp_path)
     lists = {page.chrome for page in pages.values() if '"address"' in page.chrome}  # a list view at one of its addresses
     assert {json.loads(spec)["view"] for spec in lists} == {"ranked", "notranked"}  # the leaderboard's and the not-ranked view's
-    assert len({page.chrome for page in pages.values()} - lists) == 10  # eight app views (the report among them), the lookup, every page with no nav entry
+    assert len({page.chrome for page in pages.values()} - lists) == 7  # five app views (the report among them), the lookup, every page with no nav entry
     report = expected[json.dumps({"view": "report"})]["nav"]
     assert 'aria-current' not in report and 'href="/black-holes/"' not in report, "the old report has no nav entry"
     assert 'href="/first-pull-requests/">Report</a>' in report
@@ -796,12 +798,9 @@ def test_ui_ux_audit_css_and_project_parity_invariants():
     components_css = (ROOT / "web" / "app" / "styles" / "components.css").read_text(encoding="utf-8")
     views_css = (ROOT / "web" / "app" / "styles" / "views.css").read_text(encoding="utf-8")
 
-    # DEF-05: configure layout horizontal scroll & column hiding
-    assert "overflow-x: auto" in views_css
     # DEF-06: sticky header min-height matches --header-height
     assert "min-height: var(--header-height)" in components_css
-    # DEF-07: matrix 2x2 quad grid and overflow-wrap anywhere
-    assert "grid-template-columns: repeat(2, minmax(0, 1fr))" in views_css
+    # DEF-07: a long name wraps anywhere
     assert "overflow-wrap: anywhere" in views_css
     # The phone's card list windows by a fixed pitch: a card's CSS height and margin add up to it, or the cards
     # drift and jump while scrolling.
@@ -814,9 +813,6 @@ def test_ui_ux_audit_css_and_project_parity_invariants():
     # WCAG 2.5.8: the footer's links to the lists are a row of short words, so each is a target at least 24 px square.
     browse = re.search(r"\n\.footer-browse-row a \{(.*?)\n\}", components_css, re.DOTALL).group(1)
     assert "min-width: 24px;" in browse and "min-height: 24px;" in browse, browse
-    # DEF-13: compare better mark uses --text-success; matrix scale tick has stroke halo
-    assert "color: var(--text-success)" in views_css
-    assert "paint-order: stroke;" in views_css
     # DEF-14: keymap kbd nowrap
     assert "white-space: nowrap" in components_css
     # DEF-18: mobile project-table pseudo-label includes ': '

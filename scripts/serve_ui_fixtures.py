@@ -13,6 +13,7 @@ Endpoints (all under `/v1/porchlamp/`, matching `docs/v2/04-ARCHITECTURE.md` §7
     GET /v1/porchlamp/not-ranked
     GET /v1/porchlamp/repos/{owner}/{name}/evidence
     GET /v1/porchlamp/snapshot
+    GET /v1/porchlamp/methodology
     GET /healthz
 
 Everything else is served as a static file from `web/app/` (default `/` ->
@@ -53,24 +54,6 @@ Run:
     PYTHONPATH=$PWD .venv/bin/python scripts/serve_ui_fixtures.py --port 8899
     PYTHONPATH=$PWD .venv/bin/python scripts/serve_ui_fixtures.py --port 0   # OS-assigned free port; printed on start
 
-Additional endpoints (Matrix/Configure/Methodology screens):
-
-    GET  /v1/porchlamp/matrix
-    GET  /v1/porchlamp/methodology
-    POST /v1/porchlamp/reproject
-
-`GET /v1/porchlamp/matrix` builds `MatrixPoint`s straight from the loaded
-`leaderboard.json` rows (every rated row already carries its own
-`leverage`/`friction`/`quadrant`/coverage fields — no recomputation from
-raw pillar scores is needed); `excluded_count` is the snapshot's `gated`
-count (`06` §3 B: "gated repos are not plotted; a caption states how many
-are excluded" — unrated rows carry no coordinate fields at all in the
-`NotRankedRow` contract, so they were never plottable to begin with, and
-the doc's own caption wording only ever names gated repos).
-`axis_coverage` (pillar id, missing count, missing share per axis --
-never pre-rendered prose) is computed by :func:`axis_coverage` below;
-`web/app/copy.js` composes the caption sentence client-side from those numbers.
-
 `GET /v1/porchlamp/methodology` serves `tests/fixtures/ui/methodology.json`
 verbatim. That file is the genuine output of
 `porchlamp.audit.methodology_history.methodology_with_history()`.
@@ -79,12 +62,6 @@ file every time a `FixtureStore` is constructed (once per process start,
 matching every other fixture here), so a `methodology.json` that drifted
 from the contract fails loudly at startup rather than silently serving a
 stale shape.
-
-`POST /v1/porchlamp/reproject` mirrors `porchlamp.store.queries.reproject`'s semantics
-(D-MISS-2 renormalisation, D-MAT-2 tier/ceiling, D-TIE-1 ordering) in pure
-Python over the SAME `leaderboard.json` rows the balanced leaderboard
-reads — see :func:`reproject_rows`'s own docstring for the one documented
-gap (two D-TIE-1 levels the API row contract does not carry at all).
 """
 
 from __future__ import annotations
@@ -95,7 +72,6 @@ import json
 import mimetypes
 import sys
 import urllib.parse
-from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -104,14 +80,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from pydantic import ValidationError
-
-from porchlamp.serve.security import MAX_REQUEST_BODY_BYTES, SECURITY_HEADERS
+from porchlamp.serve.security import SECURITY_HEADERS
 from porchlamp.serve.contract import (
     DEFAULT_PAGE_SIZE,
     LEADERBOARD_PAGE_SIZES,
     PILLARS,
-    ReprojectRequest,
     RepoDetailResponse,
 )
 
@@ -131,215 +104,6 @@ SORTABLE_FIELDS = {
 #: the real API can never drift apart on the allowed set.
 ALLOWED_PAGE_SIZES = LEADERBOARD_PAGE_SIZES
 TIER_ORDER = {"S+": 0, "S": 1, "A": 2, "B": 3, "C": 4, "D": 5, "F": 6}
-
-# --------------------------------------------------------------------------- #
-# Matrix (B) — D-MAT-1 axis weights, read here as plain literals               #
-# (this fixture server never imports porchlamp.core, per its own module docstring)  #
-# and cited against porchlamp/core/constants.py's LEVERAGE_WEIGHTS/                #
-# FRICTION_WEIGHTS so a constants change is a visible two-file diff, not a    #
-# silent drift.                                                               #
-# --------------------------------------------------------------------------- #
-LEVERAGE_AXIS_WEIGHTS = {"criticality": 0.50, "rigor": 0.30, "governance": 0.20}
-FRICTION_AXIS_WEIGHTS = {"responsiveness": 0.50, "governance": 0.30, "accessibility": 0.20}
-
-#: "many" (06 §3 B: "friction computed without accessibility for 12%") is
-#: not itself pinned to a number by 04/06 — mirrored in
-#: `porchlamp.store.queries.AXIS_CAPTION_MIN_MISSING_FRACTION`: an
-#: axis-contributing pillar unmeasured for >= 5% of the plotted rows earns a
-#: caption naming it.
-AXIS_CAPTION_MIN_MISSING_FRACTION = 0.05
-
-
-def matrix_points_for(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """`MatrixPoint` rows (`porchlamp.serve.contract.MatrixPoint`) straight from
-    already-computed leaderboard row fields — every rated row already
-    carries its own D-MAT-1 coordinates, so this never recomputes them from
-    raw pillar scores."""
-    return [
-        {
-            "owner": r["owner"],
-            "name": r["name"],
-            "ecosystem": r["ecosystem"],
-            "leverage": r["leverage"],
-            "friction": r["friction"],
-            "leverage_coverage": r["leverage_coverage"],
-            "friction_coverage": r["friction_coverage"],
-            "quadrant": r["quadrant"],
-            "stars_audited": r.get("stars_audited"),
-            "porchlamp": r["porchlamp"],
-            "coverage": r["coverage"],
-            "tier": r["tier"],
-        }
-        for r in rows
-        if r.get("quadrant") is not None  # a row whose coordinates are wholly unmeasured cannot be plotted
-    ]
-
-
-def axis_coverage(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
-    """One entry per axis (`leverage`/`friction`) whose worst-missing
-    contributing pillar is unmeasured for
-    :data:`AXIS_CAPTION_MIN_MISSING_FRACTION` or more of `rows` --
-    `porchlamp.serve.contract.MatrixAxisCoverage`-shaped dicts (`pillar`,
-    `axis_partial_count`, `axis_partial_share`). The API sends raw numbers,
-    never prose (06 §6: sentences belong in copy.js) -- `copy.js`'s
-    `matrixAxisCoverageCaption` now does the composing, client-side,
-    from exactly these three fields.
-    Empty when every contributing pillar is well-measured on every axis."""
-    coverage: dict[str, dict[str, Any]] = {}
-    n = len(rows)
-    if n == 0:
-        return coverage
-    for axis, weights in (("leverage", LEVERAGE_AXIS_WEIGHTS), ("friction", FRICTION_AXIS_WEIGHTS)):
-        worst_pillar = None
-        worst_count = 0
-        worst_fraction = 0.0
-        for pillar in weights:
-            missing = sum(1 for r in rows if r.get(f"p_{pillar}") is None)
-            fraction = missing / n
-            if fraction > worst_fraction:
-                worst_fraction, worst_pillar, worst_count = fraction, pillar, missing
-        if worst_pillar is not None and worst_fraction >= AXIS_CAPTION_MIN_MISSING_FRACTION:
-            coverage[axis] = {
-                "pillar": worst_pillar,
-                "axis_partial_count": worst_count,
-                "axis_partial_share": worst_fraction,
-            }
-    return coverage
-
-
-# --------------------------------------------------------------------------- #
-# Configure weights (D) — a pure-Python mirror of                             #
-# porchlamp.store.queries.reproject's semantics (D-MISS-2/D-MAT-2/D-TIE-1) over     #
-# the SAME fixture rows the balanced leaderboard reads. Constants below are   #
-# transcribed from porchlamp/core/constants.py and cited, not imported (this        #
-# fixture server is test-only and never imports porchlamp.core — module docstring)  #
-# --------------------------------------------------------------------------- #
-#: `constants.EVIDENCE_GATE_MIN_COMPOSITE_COVERAGE`.
-RATED_MIN_COVERAGE = 0.60
-#: `constants.CEILING_A_MIN_COVERAGE` / `NO_CEILING_MIN_COVERAGE`.
-CEILING_A_MIN_COVERAGE = 0.80
-NO_CEILING_MIN_COVERAGE = 0.95
-#: `constants.TIER_CUTOFFS`, worst to best; below the last is the floor "D".
-TIER_CUTOFFS: tuple[tuple[float, str], ...] = ((90.0, "S+"), (80.0, "S"), (70.0, "A"), (55.0, "B"), (40.0, "C"))
-#: `constants.TIER_ORDER` (worst to best; index compares two tier labels).
-FULL_TIER_ORDER: tuple[str, ...] = ("D", "C", "B", "A", "S", "S+")
-
-
-def _tier_by_score(score: float) -> str:
-    for cutoff, label in TIER_CUTOFFS:
-        if score >= cutoff:
-            return label
-    return "D"
-
-
-def _ceiling_for_coverage(coverage: float) -> str:
-    if coverage >= NO_CEILING_MIN_COVERAGE:
-        return "S+"  # no ceiling: this is the BEST index, so min() below never lowers the score-tier
-    if coverage >= CEILING_A_MIN_COVERAGE:
-        return "A"
-    return "B"
-
-
-def reproject_rows(rows: list[dict[str, Any]], weights: dict[str, float]) -> list[dict[str, Any]]:
-    """Pure-Python mirror of `porchlamp.store.queries.reproject`'s semantics over
-    already-loaded leaderboard rows (each already carries its `p_*`/`c_*`
-    pillar columns).
-
-    - D-MISS-2 renormalisation: `composite = Sum(w*p for measured pillars) /
-      Sum(w for measured pillars)`; a pillar counts as measured when its
-      coverage is positive AND its score is not null (mirrors
-      `porchlamp.store.queries.reproject`'s own defensive double check).
-    - Coverage: `Sum(w*c)` over all five pillars.
-      A row is dropped entirely when no pillar is measured (composite is
-      undefined, matching the SQL's `composite_raw IS NOT NULL` filter) or
-      when coverage falls below :data:`RATED_MIN_COVERAGE`.
-    - Tier: `min(score_tier, ceiling)` by :data:`FULL_TIER_ORDER` position,
-      the score-tier from the UNROUNDED composite.
-    - Order (D-TIE-1): composite desc, coverage desc, then the tail levels
-      the API row contract actually carries — `p_responsiveness` desc,
-      `friction` asc, `leverage` desc, `owner/name` asc. **Levels 6 (TTFHR
-      p75) and 7 (last non-bot commit date) are skipped** — `06` §4 never
-      sends those two fields to the client at all (the same documented gap
-      `web/app/components/table.js::decidingTieLevel` has for the client-side
-      tie-tooltip derivation); two rows that would only be separated by one
-      of those two levels in the real engine tie here instead and fall
-      through to owner/name.
-    - `tie_group`: a DENSE_RANK-equivalent id over the sorted, ROUNDED
-      composite (a new id for every distinct value visited, tied or not),
-      `None`'d for a singleton group (R-D ruling, `porchlamp.store.queries`).
-    - `balanced_rank`/`balanced_tie_group`/`balanced_porchlamp`/`balanced_coverage`/
-      `balanced_tier`: the row's ORIGINAL (pre-reprojection) values, carried
-      forward unchanged — the side-by-side comparison Screen D's rank-delta
-      list needs.
-    """
-    projected: list[dict[str, Any]] = []
-    for row in rows:
-        num = den = cov = 0.0
-        for pillar in PILLARS:
-            w = weights[pillar]
-            p = row.get(f"p_{pillar}")
-            c = row.get(f"c_{pillar}") or 0.0
-            cov += w * c
-            if c > 0 and p is not None:
-                num += w * p
-                den += w
-        if den <= 0.0:
-            continue  # composite undefined -- excluded, matches the SQL's WHERE composite_raw IS NOT NULL
-        composite_raw = num / den
-        if cov < RATED_MIN_COVERAGE:
-            continue
-        porchlamp_display = round(composite_raw, 2)
-        ceiling = _ceiling_for_coverage(cov)
-        tier = min(_tier_by_score(composite_raw), ceiling, key=FULL_TIER_ORDER.index)
-        # `tier_ceiling` (06 §4 / LeaderboardRow docstring): None once coverage
-        # clears the no-ceiling band ("S+" here means "no cap"), else the
-        # binding ceiling label itself -- recomputed for THIS projection's
-        # own coverage, never copied from the row's balanced tier_ceiling.
-        tier_ceiling = None if ceiling == "S+" else ceiling
-        projected.append(
-            {
-                **row,
-                "balanced_rank": row["rank"],
-                "balanced_tie_group": row["tie_group"],
-                "balanced_porchlamp": row["porchlamp"],
-                "balanced_coverage": row["coverage"],
-                "balanced_tier": row["tier"],
-                "porchlamp": porchlamp_display,
-                "coverage": round(cov, 6),
-                "tier": tier,
-                "tier_ceiling": tier_ceiling,
-            }
-        )
-
-    def sort_key(r: dict[str, Any]):
-        return (
-            -r["porchlamp"],
-            -r["coverage"],
-            -(r["p_responsiveness"] if r["p_responsiveness"] is not None else float("-inf")),
-            r["friction"] if r["friction"] is not None else float("inf"),
-            -(r["leverage"] if r["leverage"] is not None else float("-inf")),
-            f"{r['owner']}/{r['name']}".lower(),
-        )
-
-    projected.sort(key=sort_key)
-
-    counts = Counter(r["porchlamp"] for r in projected)
-    out: list[dict[str, Any]] = []
-    current_group = 0
-    last_porchlamp = object()  # sentinel: never equal to a float, so row 0 always starts a new group
-    for rank, r in enumerate(projected, start=1):
-        r = dict(r)
-        r["rank"] = rank
-        if r["porchlamp"] != last_porchlamp:
-            current_group += 1
-            last_porchlamp = r["porchlamp"]
-        r["tie_group"] = current_group if counts[r["porchlamp"]] > 1 else None
-        # `LeaderboardRow` validates `rank_delta == balanced_rank - rank` whenever
-        # `balanced_rank` is set -- a reprojected row always carries its
-        # prior balanced rank, so `rank_delta` is always set here too.
-        r["rank_delta"] = r["balanced_rank"] - rank
-        out.append(r)
-    return out
 
 
 def _synthetic_raw_hash(owner: str, name: str) -> str:
@@ -670,19 +434,6 @@ def make_handler(
                 self._send_json(200, store.methodology)
                 return
 
-            if path == "/v1/porchlamp/matrix":
-                rows = store.rows_for_persona("balanced")
-                points = matrix_points_for(rows)
-                self._send_json(
-                    200,
-                    {
-                        "points": points,
-                        "excluded_count": store.leaderboard["counts"]["gated"],
-                        "axis_coverage": axis_coverage(rows),
-                    },
-                )
-                return
-
             if path.startswith("/v1/porchlamp/repos/") and path.endswith("/evidence"):
                 remainder = path[len("/v1/porchlamp/repos/"):-len("/evidence")]
                 parts = remainder.split("/")
@@ -721,77 +472,6 @@ def make_handler(
                 return
 
             self._serve_static(path)
-
-        def do_POST(self) -> None:
-            path, params = _query_params(self.path)
-
-            if path == "/v1/porchlamp/reproject":
-                has_paging = "page" in params or "page_size" in params
-                if has_paging:
-                    try:
-                        page = int(params.get("page", "1"))
-                        page_size = int(params.get("page_size", str(DEFAULT_PAGE_SIZE)))
-                    except ValueError:
-                        self._send_error_json(400, "page and page_size must be integers")
-                        return
-                    if page < 1:
-                        self._send_error_json(400, "page must be >= 1")
-                        return
-                    if page_size not in ALLOWED_PAGE_SIZES:
-                        self._send_error_json(
-                            400, f"page_size must be one of {ALLOWED_PAGE_SIZES}, got {page_size}"
-                        )
-                        return
-                else:
-                    page = 1
-                    page_size = DEFAULT_PAGE_SIZE
-                try:
-                    length = int(self.headers.get("Content-Length", "0") or "0")
-                except ValueError:
-                    self._send_error_json(400, "invalid Content-Length")
-                    return
-                if length < 0:
-                    self._send_error_json(400, "invalid Content-Length")
-                    return
-                if length > MAX_REQUEST_BODY_BYTES:
-                    self._send_error_json(413, f"request body exceeds {MAX_REQUEST_BODY_BYTES} bytes")
-                    return
-                raw = self.rfile.read(length) if length > 0 else b"{}"
-                try:
-                    body = json.loads(raw)
-                except (json.JSONDecodeError, UnicodeDecodeError):
-                    self._send_error_json(400, "request body is not valid JSON")
-                    return
-                try:
-                    request = ReprojectRequest.model_validate(body)
-                except ValidationError as exc:
-                    self._send_error_json(400, str(exc))
-                    return
-                weights = {pillar: getattr(request, f"weight_{pillar}") for pillar in PILLARS}
-                rows = store.rows_for_persona("balanced")
-                projected = reproject_rows(rows, weights)
-                if has_paging:
-                    start = (page - 1) * page_size
-                    page_rows = projected[start : start + page_size]
-                else:
-                    page_rows = projected
-                self._send_json(
-                    200,
-                    {
-                        "rows": page_rows,
-                        "total": len(projected),
-                        "page": page,
-                        "page_size": page_size,
-                        "lens": "custom",
-                    },
-                )
-                return
-
-            if path.startswith("/v1/"):
-                self._send_error_json(404, f"no such v2 fixture endpoint: {path}")
-                return
-
-            self._send_error_json(404, f"not found: {path}")
 
     return Handler
 

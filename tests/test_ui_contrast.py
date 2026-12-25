@@ -228,9 +228,8 @@ class TestGraphicContrastMeets3to1:
 
 class TestDarkIsTheDefault:
     def test_bare_root_has_no_data_theme_guard(self) -> None:
-        # Dark-mode-first (docs/UI_UX_SPECIFICATION.md §3): the unconditional
-        # `:root` block must be the dark palette, never behind a media query
-        # or attribute selector.
+        # Dark is the default: the unconditional `:root` block must be the
+        # dark palette, never behind a media query or attribute selector.
         css = TOKENS_CSS.read_text()
         tokens = parse_tokens(extract_block(css, ":root {"))
         assert (tokens["on-light"], tokens["on-dark"]) == ("", "initial"), "bare :root sets the dark switch"

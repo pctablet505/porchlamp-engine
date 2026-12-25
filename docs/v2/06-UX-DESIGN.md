@@ -2,9 +2,8 @@
 
 Owner directive 2026-09-13: "a better architecture and design with a flawless
 UX". This document is the binding brief for packets W4-4 (API v2) and W4-5
-(UI v2). It sits on top of `docs/UI_UX_SPECIFICATION.md` (design tokens,
-typography, breakpoints, the four screens' visual language) and replaces its
-interaction semantics wherever the two disagree. Decision ids are `U-*`.
+(UI v2). `docs/UI_UX_SPECIFICATION.md` holds the rules for how a page looks
+and reads, and wins where the two disagree. Decision ids are `U-*`.
 
 ## 0. What "flawless" means here
 
@@ -22,7 +21,7 @@ explains it.
 |---|---|---|
 | **U-1 Every number carries its evidence** | No score, rank or tier is ever shown without its coverage and a one-click path to the parameter-level evidence (value, n, window, source, fetched_at, method). | Coverage badge on every row and card; "Why this score" drawer on every repository; evidence rows link to the envelope path. |
 | **U-2 Gates are visible, never hidden** | Gated (mirror, archived, unlicensed, stale, black hole) and unrated (insufficient evidence, no external workflow) repositories are listed in a dedicated section with a plain-English reason. The default leaderboard shows rated repos only, with the excluded counts always visible. | A "Not ranked (N)" tab beside the leaderboard; reason chips; the count never disappears when filters change. |
-| **U-3 No vanity steering** | Stars, forks and downloads are never sortable and never colour-coded. Audited stars appear once, as the matrix marker size and in the identity strip. | Column headers for vanity fields have no sort affordance; tooltips say "audited, not scored". |
+| **U-3 No vanity steering** | Stars, forks and downloads are never sortable and never colour-coded. Audited stars appear once, in the identity strip. | Column headers for vanity fields have no sort affordance; tooltips say "audited, not scored". |
 | **U-4 Persona is a lens, not a different truth** | Switching persona re-projects the same evidence under different weights; the balanced score stays visible; rank deltas are shown; repositories the persona gates out are listed with the gate reason. | Persona switcher in the header; a delta column; a "hidden by this lens (N)" disclosure. |
 | **U-5 Ties are honest** | Rows that tie on the composite share a visible "=" mark; hovering or focusing the rank shows the tie-break level that separated them. | Tie group marker; rank tooltip listing the D-TIE-1 level. |
 | **U-6 Reproducible on every page** | Snapshot id, benchmark version, constants hash and manifest root are shown in the footer of every view and on the Methodology page with the reproduce command. | Footer strip; Methodology page. |
@@ -33,16 +32,16 @@ explains it.
 
 ```
 Header: brand · snapshot chip (id, version) · persona switcher · ecosystem scope · search (/) · theme toggle
-Primary tabs: Leaderboard (A) · Matrix (B) · Compare (E) · Configure weights (D) · Methodology (F)
+Primary tabs: Leaderboard (A) · Methodology (F) · Report · Your pull requests
 Leaderboard has two sub-tabs: Ranked (default) · Not ranked (gated + unrated)
-Drawer (C): repository detail, opened from A, B, E; URL-addressable
+Drawer (C): repository detail, opened from A; URL-addressable
 Footer: lists by language and lens · snapshot id · benchmark version · constants hash · manifest root ·
         Methodology (F) · Report · Data on GitHub · Code on GitHub · Contribute to Porchlamp (CONTRIBUTING.md)
 ```
 
-URL state (U-9): each view has its own path (`web/app/routes.js`: `/`, `/not-ranked/`, `/matrix/`, `/compare/`,
-`/weights/`, `/methodology/`, and the drawer at `/projects/<owner>/<name>/`, where a reload shows a ranked
-project's own page), with the fields that view reads in the query (`persona eco q sort page page_size w cmp`);
+URL state (U-9): each view has its own path (`web/app/routes.js`: `/`, `/not-ranked/`, `/methodology/`, and the
+drawer at `/projects/<owner>/<name>/`, where a reload shows a ranked
+project's own page), with the fields that view reads in the query (`persona eco q sort page page_size`);
 every view is shareable and reload-safe; persona and ecosystem changes rewrite the URL. The old `?tab=` and
 `?repo=` links redirect to these addresses.
 
@@ -79,14 +78,20 @@ coverage value; no external workflow; off-platform routed). Each row links
 to the drawer, where the gate reason is the first thing shown. Copy for each
 reason lives in one map (U-10) and is reused by the drawer.
 
-### B. Matrix
+### B, D and E. Removed
 
-Scatter of friction (x) vs leverage (y), quadrant washes and labels, marker
-size = audited stars, marker shape+colour by quadrant (colour-blind safe).
-Gated repos are not plotted; a caption states how many are excluded. Hover
-card: name, Porchlamp, coverage, tier; click opens the drawer. Zoom/pan with keys
-and wheel; a "reset view" control. Axis coverage caption when a pillar was
-unmeasured for many rows ("friction computed without accessibility for 12%").
+The Matrix, Configure weights and Compare views answered other questions than
+the site's one, and were removed on 2026-12-25. Their addresses lead to what
+answers them now (`web/app/routes.js` `RETIRED_PATHS`): the rankings, a
+project's page, or a list of the projects a saved comparison named.
+
+The API still answers what they asked, for its other readers.
+`GET /v1/porchlamp/matrix`: gated repos are not plotted, and it says how many
+are excluded and when a pillar an axis needs was unmeasured for many rows.
+`POST /v1/porchlamp/reproject`: a ranking under custom weights, with the
+balanced figures beside it for the rank deltas. Rule U-11: a custom weight
+vector is labelled "custom" everywhere it is applied and is never called a
+persona.
 
 ### C. Repository drawer ("Why this score")
 
@@ -153,21 +158,6 @@ Everything GitHub returns is escaped, and the page's Content-Security-Policy
 (`index.html` meta and `porchlamp/serve/security.py`) allows `connect-src` to
 `api.github.com` and nowhere else.
 
-### D. Configure weights
-
-Five sliders with lock toggles and proportional normalisation (from the
-spec), presets for the five personas, live rank deltas in a side list,
-URL-serialised weights. Rule U-11: a custom weight vector is labelled
-"custom" everywhere it is applied and is never called a persona.
-
-### E. Compare
-
-Two to four repositories side by side: identity, gate status, composite and
-coverage, the 18 parameters with the better value marked, and the evidence
-source for each cell on hover. A "verdict" line is generated only from
-measured parameters and says which parameters were unmeasured on either
-side.
-
 ### F. Methodology and snapshot
 
 The published methodology (parameters, windows, minimum n, curves, weights,
@@ -190,18 +180,17 @@ these is an API change (W4-4), never a client-side derivation.
 
 ## 5. Interaction and accessibility standards
 
-- Keymap: `/` search, `J`/`K` rows, `Enter` open, `Esc` close, `1–4`
-  quadrant toggles on the matrix, `P` persona menu, `T` theme, `?` keymap
-  overlay. All documented in the overlay.
+- Keymap: `/` search, `J`/`K` rows, `Enter` open, `Esc` close, `P` persona
+  menu, `T` theme, `?` keymap overlay. All documented in the overlay.
 - Focus: visible focus ring on every control; drawer traps focus while open
   and restores it on close; skip link to main content.
 - Announcements: an `aria-live="polite"` region announces "Re-projected under
   <persona>: N rows moved" and "Sorted by <column>".
 - Contrast: WCAG 2.1 AA for text and 3:1 for graphics in both themes; tokens
-  from `docs/UI_UX_SPECIFICATION.md`; a test computes contrast from the
-  token values.
+  in `web/app/styles/tokens.css`; a test computes contrast from the token
+  values.
 - Motion: transitions ≤ 200 ms and disabled under `prefers-reduced-motion`.
-- Responsive: the four breakpoints from the spec; below 768 px the
+- Responsive: below 768 px the
   leaderboard becomes a card list and the drawer a full-screen sheet.
 
 ## 6. Front-end architecture (W4-5)
@@ -209,8 +198,8 @@ these is an API change (W4-4), never a client-side derivation.
 - Zero CDN, zero build step: vanilla ES modules under `web/`: `app.js`
   (bootstrap, router), `state.js` (single store with subscribe, URL sync),
   `api.js` (fetch wrappers with typed errors), `views/{leaderboard,
-  notranked, matrix, drawer, configure, compare, methodology}.js`,
-  `components/{table,badge,sparkbar,radar,scatter,keymap}.js`,
+  notranked, drawer, methodology}.js`,
+  `components/{table,badge,sparkbar,radar,keymap}.js`,
   `copy.js` (every user-facing sentence, including the gate/unrated reason
   map U-10), `styles/{tokens,base,components,views}.css`.
 - Rendering: functions from state to DOM string per view, subtree
@@ -258,9 +247,7 @@ replace the "subtree replacement" sentence in §6:
   page-size select, so a reader at the bottom of a long page goes on without
   scrolling back up; any page change scrolls the top of the list back under
   the sticky header. The Not-ranked list on the static site is the whole
-  list (the API's cut at `max_rows` does not apply: `fetchNotRankedFull`),
-  and Configure weights loads every page of its ranking, not the first 1000
-  rows.
+  list (the API's cut at `max_rows` does not apply: `fetchNotRankedFull`).
 - **U-14 Instant local interactions.** Sort, search and ecosystem filter run
   client-side over the loaded rows with a visible response under 50 ms
   (search debounced ≤ 100 ms). A persona switch is a fetch: the current table
@@ -290,7 +277,6 @@ replace the "subtree replacement" sentence in §6:
 | Reprojection (server) | < 100 ms p95 for 10k rows |
 | Reprojection (render) | < 50 ms |
 | Drawer open | < 100 ms with evidence payload cached per repo |
-| Matrix render | < 150 ms for 10k markers |
 
 ## 8. Acceptance checklist for W4-5 (each item is a test)
 
@@ -302,7 +288,7 @@ replace the "subtree replacement" sentence in §6:
    matches `persona_gates`.
 5. Tie rows carry "=" and the rank tooltip names the deciding level.
 6. Footer shows snapshot id, version, constants hash, manifest root.
-7. All four states render for the leaderboard, drawer and matrix from
+7. All four states render for the leaderboard and the drawer from
    fixtures.
 8. Keymap works for every key in §5; focus returns to the row on Esc.
 9. Contrast test passes for both themes.

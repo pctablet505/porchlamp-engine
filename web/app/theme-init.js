@@ -5,8 +5,7 @@
 //
 // It is the one owner of the choice. It reads it (`porchlamp-theme` in localStorage, "light" or "dark"; anything else
 // follows the system), applies it as `data-theme` on <html>, which tokens.css themes by, and answers the header's
-// toggle (components/chrome.js renders the inline SVG icons; components.css reveals the icon for the theme in force). After a change it
-// fires "porchlamp-themechange" on the document, so the app can redraw what CSS does not restyle (the matrix canvas).
+// toggle (components/chrome.js renders the inline SVG icons; components.css reveals the icon for the theme in force).
 (() => {
   const KEY = "porchlamp-theme";
   //: Where earlier builds kept the choice: moved to KEY on a returning visitor's first page.
@@ -51,6 +50,5 @@
     } catch {
       // Storage unavailable: the theme changes for this page only.
     }
-    document.dispatchEvent(new CustomEvent("porchlamp-themechange", { detail: { theme: next } }));
   });
 })();

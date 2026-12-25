@@ -6,13 +6,12 @@ API answers for this database -- every response is read THROUGH the API
 (Starlette's ``TestClient`` on :func:`porchlamp.serve.app.create_app`), never
 recomputed here -- plus the row lists and orderings ``web/static/api.js``
 needs to answer the parameterised requests (search, ecosystem, sort,
-paging) in the browser. The one computation the browser does itself is
-``POST /reproject`` (custom weights), over the stored pillar columns
-exported in ``reproject.json``.
+paging) in the browser.
 
 ``<out>`` is the whole site: ``web/app`` with ``api.js`` replaced by
 ``web/static/api.js``, the app's page at each of its views' addresses (``web/app/404.html`` with that view's title
-and canonical address, at each path ``web/app/routes.js`` marks ``shell``: ``not-ranked/``, ``matrix/``, ...), a
+and canonical address, at each path ``web/app/routes.js`` marks ``shell``: ``not-ranked/``, ``methodology/``, ...) and
+at the addresses of views the site no longer has (:func:`_write_retired_pages`), a
 generated ``data-version.js`` naming the data directory, and ``.nojekyll``. GitHub Pages answers any other missing
 address with ``404.html``, where the app shows a project's panel or "page not found". Every page is built from
 ``web/app/404.html``; once all are written, ``web/prerender.mjs`` (Node) draws the one header, nav and footer into
@@ -276,83 +275,6 @@ def _repo_records(api: _Api, conn: sqlite3.Connection, snapshot_id: str) -> Iter
         yield owner, name, {"detail": api.get(path), "evidence": api.get(f"{path}/evidence")}
 
 
-#: ``ReprojectRow`` fields copied from a repo's stored record unchanged
-#: (``porchlamp.serve.app._reproject_row`` -> ``_project_leaderboard_row``); the
-#: browser computes rank/tie_group/porchlamp/coverage/tier/tier_ceiling/rank_delta.
-_REPROJECT_STORED = (
-    "owner", "name", "ecosystem", "quadrant", "leverage", "friction", "leverage_coverage",
-    "friction_coverage", "persona_gates", "persona_composites", "suspicion", "stars_audited",
-    "snapshot_id", "benchmark_version", "raw_hash",
-)
-#: The reply measures every leaderboard and reprojected row carries (``porchlamp.store.queries.with_reply``).
-_REPLY_FIELDS = ("first_reply_hours", "first_reply_n", "no_reply_14d_share", "no_reply_14d_n")
-
-
-def _export_reproject(conn: sqlite3.Connection, snapshot_id: str, details: dict[tuple[str, str], dict]) -> dict:
-    """What ``queries.reproject`` reads, for every repo it may rank
-    (``queries.REPROJECT_CANDIDATE_SQL``: stage-0 eligible and not routed
-    off-platform, the one definition the API and this export share): the
-    stored pillar columns and D-TIE-1 tail columns it orders by, and the
-    stored record fields a ``ReprojectRow`` carries (from the API's own
-    ``/repos/{owner}/{name}`` answer), plus the constants its SQL embeds."""
-    from porchlamp.core import constants
-    from porchlamp.core.aggregate import RATIO_DECIMALS
-    from porchlamp.serve.contract import DEFAULT_PAGE_SIZE
-    from porchlamp.store import queries
-
-    pillars = constants.PILLAR_NAMES
-    tail = conn.execute(
-        "SELECT owner, name, ttfhr_p75, last_human_commit_at FROM repositories "
-        f"WHERE snapshot_id = ? AND {queries.REPROJECT_CANDIDATE_SQL} ORDER BY lower(owner || '/' || name)",
-        (snapshot_id,),
-    ).fetchall()
-    lowered = [f"{o}/{n}".lower() for o, n, _t, _l in tail]
-    if len(set(lowered)) != len(lowered):
-        raise SystemExit("export: two reprojection candidates share lower(owner/name); D-TIE-1's last level is not total")
-    # the reply measures a row carries, read and decoded as the store reads them for the API's rows
-    cursor = conn.execute(
-        f"SELECT r.owner AS owner, r.name AS name, {queries.REPLY_SELECT_SQL} FROM repositories r{queries.REPLY_JOIN_SQL} "
-        f"WHERE r.snapshot_id = ? AND {queries.REPROJECT_CANDIDATE_SQL}",
-        (snapshot_id,),
-    )
-    columns = [d[0] for d in cursor.description]
-    replies = {(rec["owner"], rec["name"]): rec for rec in (queries.with_reply(dict(zip(columns, raw))) for raw in cursor.fetchall())}
-    rows = []
-    for owner, name, ttfhr_p75, last_commit in tail:
-        if not (ttfhr_p75 is None or isinstance(ttfhr_p75, (int, float))):
-            raise SystemExit(f"export: {owner}/{name} ttfhr_p75 is {type(ttfhr_p75).__name__}, not a number")
-        if not (last_commit is None or isinstance(last_commit, str)):
-            raise SystemExit(f"export: {owner}/{name} last_human_commit_at is not text")
-        detail = details[(owner, name)]
-        if detail["eligible"] is not True:
-            raise SystemExit(f"export: {owner}/{name} is eligible in SQL but not in its API record")
-        row = {field: detail[field] for field in _REPROJECT_STORED}
-        for pillar in pillars:
-            row[f"p_{pillar}"] = detail[f"p_{pillar}"]
-            row[f"c_{pillar}"] = detail[f"c_{pillar}"]
-        row.update(
-            balanced_rank=detail["rank"], balanced_tie_group=detail["tie_group"], balanced_porchlamp=detail["porchlamp"],
-            balanced_coverage=detail["coverage"], balanced_tier=detail["tier"],
-            ttfhr_p75=ttfhr_p75, last_human_commit_at=last_commit,
-        )
-        row.update({field: replies[(owner, name)][field] for field in _REPLY_FIELDS})
-        rows.append(row)
-    return {
-        "pillars": list(pillars),
-        "tier_order": list(constants.TIER_ORDER),
-        "tier_cutoffs": [[cutoff, label] for cutoff, label in constants.TIER_CUTOFFS],
-        "rated_min_coverage": constants.EVIDENCE_GATE_MIN_COMPOSITE_COVERAGE,
-        "evidence_required_pillars": list(constants.EVIDENCE_GATE_REQUIRED_PILLARS),
-        "ceiling_a_min_coverage": constants.CEILING_A_MIN_COVERAGE,
-        "no_ceiling_min_coverage": constants.NO_CEILING_MIN_COVERAGE,
-        "ratio_decimals": RATIO_DECIMALS,
-        "weight_sum_tolerance": constants.WEIGHT_SUM_TOLERANCE,
-        "default_page_size": DEFAULT_PAGE_SIZE,
-        "max_limit": queries.MAX_LIMIT,
-        "rows": rows,
-    }
-
-
 def _copy_web(out: Path) -> None:
     for entry in WEB_APP.iterdir():
         if entry.name in _WEB_SKIP:
@@ -375,6 +297,15 @@ def app_routes() -> list[dict]:
     except ValueError as error:
         raise SystemExit(f"export: {ROUTES_JS.name} has no JSON route table between {_ROUTES_BEGIN!r} and {_ROUTES_END!r}: {error}") from error
     return routes
+
+
+def retired_paths() -> dict[str, str]:
+    """``RETIRED_PATHS`` of ``web/app/routes.js``, one line of JSON: the addresses of views the site no longer has, by
+    the ``tab=`` value older links named each with."""
+    found = re.search(r"^export const RETIRED_PATHS = Object\.freeze\((\{.*\})\);$", ROUTES_JS.read_text(encoding="utf-8"), re.M)
+    if not found:
+        raise SystemExit(f"export: {ROUTES_JS.name} has no RETIRED_PATHS line")
+    return json.loads(found.group(1))
 
 
 def view_page(route: dict, template: Path = APP_SHELL) -> str:
@@ -443,6 +374,20 @@ def _write_view_pages(out: Path, boards: dict[str, dict], not_ranked: dict[str, 
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(view_page({**route, "path": address}), encoding="utf-8")
             written.append({"path": target.relative_to(out).as_posix(), "view": route.get("view", route["id"]), "address": address})
+    return written
+
+
+def _write_retired_pages(out: Path) -> list[dict]:
+    """The app's page at each retired address (:func:`retired_paths`), with the home page's title and canonical address:
+    a saved link opens, and the app sends its reader on to what answers it now (``web/app/state.js`` ``redirectTarget``).
+    Not in the sitemap, and no page links to them. Returns each page for :func:`_prerender`."""
+    home = next(route for route in app_routes() if route["id"] == "ranked")
+    written = []
+    for address in retired_paths().values():
+        target = out / address.strip("/") / "index.html"
+        target.parent.mkdir(parents=True)
+        target.write_text(view_page(home), encoding="utf-8")
+        written.append({"path": target.relative_to(out).as_posix(), "view": "notfound"})
     return written
 
 
@@ -966,7 +911,6 @@ def export(
             sizes[fpr_page.DATA_FILE] = _dump(data / fpr_page.DATA_FILE, first_prs_record)
         repo_bytes = sum(_dump(data / "repos" / f"{b}.json", records) for b, records in buckets.items())
         sizes[f"repos/ ({len(buckets)} files)"] = repo_bytes
-        sizes["reproject.json"] = _dump(data / "reproject.json", _export_reproject(conn, snapshot_id, details))
         conn.close()
 
     badge_summary = _write_badges(out, details, boards, methodology)
@@ -1007,6 +951,7 @@ def export(
     if first_prs_record is not None:
         pages += _write_first_pull_requests_page(out, first_prs_record, exported_on=published)
     pages += _write_view_pages(out, boards, not_ranked)
+    pages += _write_retired_pages(out)
     (out / "data-version.js").write_text(data_version_js(snapshot_id), encoding="utf-8")
     _prerender(out, pages)
     (out / "sitemap-pages.xml").write_text(_sitemap_pages(out, snapshot_id, published.isoformat(), listed_addresses(boards, not_ranked)), encoding="utf-8")

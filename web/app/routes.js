@@ -71,9 +71,6 @@ export const ROUTES = deepFreeze([
   {"id": "notranked-insufficient-evidence", "view": "notranked", "path": "/not-ranked/insufficient-evidence/{page}/", "title": "Not ranked: {list}{page_of} | Porchlamp", "query": [], "fixed": {"reason": "insufficient_evidence", "persona": "balanced", "eco": null, "q": null, "page_size": 200}, "shell": true},
   {"id": "notranked-no-contribution-workflow", "view": "notranked", "path": "/not-ranked/no-contribution-workflow/{page}/", "title": "Not ranked: {list}{page_of} | Porchlamp", "query": [], "fixed": {"reason": "no_external_workflow", "persona": "balanced", "eco": null, "q": null, "page_size": 200}, "shell": true},
   {"id": "notranked-off-platform", "view": "notranked", "path": "/not-ranked/off-platform/{page}/", "title": "Not ranked: {list}{page_of} | Porchlamp", "query": [], "fixed": {"reason": "off_platform_routed", "persona": "balanced", "eco": null, "q": null, "page_size": 200}, "shell": true},
-  {"id": "matrix", "path": "/matrix/", "title": "Leverage vs. friction matrix of open-source projects | Porchlamp", "query": ["eco", "q"], "shell": true},
-  {"id": "compare", "path": "/compare/", "title": "Compare open-source projects side by side | Porchlamp", "query": ["persona", "cmp"], "shell": true},
-  {"id": "configure", "path": "/weights/", "title": "Rank open-source projects with your own pillar weights | Porchlamp", "query": ["eco", "q", "sort", "page", "page_size", "w"], "defaults": {"sort": "rank"}, "shell": true},
   {"id": "methodology", "path": "/methodology/", "title": "Porchlamp methodology: how open-source projects are measured and ranked | Porchlamp", "query": [], "shell": true},
   {"id": "report", "path": "/black-holes/", "title": "Open-source black holes: do projects answer pull requests? | Porchlamp", "query": [], "shell": true},
   {"id": "first-pull-requests", "path": "/first-pull-requests/", "title": "In most open source projects we measured, one person gives most of the first answers | Porchlamp", "query": [], "shell": false},
@@ -93,6 +90,11 @@ function deepFreeze(routes) {
   }
   return Object.freeze(routes);
 }
+
+//: The addresses of three views the site no longer has, by the `tab=` value older links named each with. Saved links
+//: still use them, so the export keeps a page at each (scripts/export_static.py reads this line as JSON) and the app
+//: sends the reader on from it (state.js `redirectTarget`).
+export const RETIRED_PATHS = Object.freeze({"matrix": "/matrix/", "compare": "/compare/", "configure": "/weights/"});
 
 const BY_ID = new Map(ROUTES.map((route) => [route.id, route]));
 
@@ -147,17 +149,28 @@ const PATTERNS = ROUTES.filter((route) => route.path !== null).map((route) => {
   return { route, names, pattern: new RegExp(`^${source}$`) };
 });
 
+/** An address path as the table writes it: `index.html` at its end is the directory itself, and it has its closing slash. */
+function directoryPath(pathname) {
+  let path = String(pathname || "/");
+  if (path.endsWith("/index.html")) path = path.slice(0, -"index.html".length);
+  return path.endsWith("/") ? path : `${path}/`;
+}
+
+/** The retired address (`RETIRED_PATHS`) a path names, in the same forms a route's path is read in; else null. */
+export function retiredPath(pathname) {
+  const path = directoryPath(pathname);
+  return Object.values(RETIRED_PATHS).includes(path) ? path : null;
+}
+
 /**
  * The route an address path names. `index.html` at the end is the directory itself, and a path without its
- * closing slash is the same address (a static host answers `/matrix` with a redirect to `/matrix/`). Returns
+ * closing slash is the same address (a static host answers `/lookup` with a redirect to `/lookup/`). Returns
  * `{ route, owner, name }` for a project (each part as written, case kept), `{ route, page }` for a route with a page
  * in its path, `{ route }` otherwise, and the
  * "notfound" route for a path no route claims or a project part that is not a GitHub name.
  */
 export function matchRoute(pathname) {
-  let path = String(pathname || "/");
-  if (path.endsWith("/index.html")) path = path.slice(0, -"index.html".length);
-  if (!path.endsWith("/")) path += "/";
+  const path = directoryPath(pathname);
   for (const { route, names, pattern } of PATTERNS) {
     const found = pattern.exec(path);
     if (!found) continue;
