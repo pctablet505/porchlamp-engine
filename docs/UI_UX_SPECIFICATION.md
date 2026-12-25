@@ -16,6 +16,8 @@ them. Most of them come from something a reader ran into; where a test holds a r
   show 15 hours.
 - **No number, no guess.** Too few pull requests, or a project left out of the ranking: say that and why, in a sentence.
   Never a zero, and never a dash with no reason.
+- **Say what GitHub shows, not what a project decided.** Go reviews on Gerrit, so what GitHub shows of it is not a number.
+  OpenSSL adds accepted work by hand and closes the pull request, so "closed" is never written as "refused".
 - **The rest comes after,** under plain headings. Long detail is folded, and stays in the page for a search engine and a
   reader without JavaScript.
 - **A new number, badge, column or control has to help answer the question.** If it answers another one, leave it out.
@@ -57,8 +59,9 @@ them. Most of them come from something a reader ran into; where a test holds a r
   (`tests/test_ui_phone_layout.py`).
 - A long name is cut with an ellipsis in a row, wraps in a heading, and never squeezes what stands beside it. No rule may
   let a table cell break its words to fit (`tests/test_ui_table_wrapping.py`).
-- On a phone a table of projects is a list of cards. A card's CSS height plus its margin equals `CARD_HEIGHT_PX`, or the
-  list jumps while it scrolls. Any other table's rows become lines of "label: value".
+- On a phone a table of projects is a list of cards. A card grows with the reader's text size, so its answer is never
+  cut. Its two lines never wrap, so all cards of a list stay equally tall; otherwise the list jumps while it scrolls
+  (`cardPitch`). Any other table's rows become lines of "label: value".
 - On a phone the header scrolls away and the tab bar stays. `.app-header` is at least `--header-height` tall, so nothing
   shows through between the two.
 - No scroll box inside another one.

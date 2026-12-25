@@ -254,13 +254,18 @@ function ecosystemChip(ecosystem) {
   return `<a class="eco-chip project-eco" href="/${e(slug)}/">${e(pair[1])}</a>`;
 }
 
-/** What became of newcomers' pull requests, from the share merged and how many were merged or closed. */
+//: Below this share of newcomers' pull requests shown as merged, the line says that work can also go in by hand.
+const FEW_MERGED = 0.2;
+
+/** What GitHub shows of newcomers' pull requests, from the share merged and how many were merged or closed. */
 function newcomersLine(fresh) {
   const merged = Math.round(fresh.value * fresh.n);
-  return fill(copy.PROJECT_NUMBER_NEWCOMERS, {
-    merged: hook("number.newcomers_merged", fmtInt(merged)),
-    closed: hook("number.newcomers_closed", fmtInt(fresh.n - merged)),
-  });
+  return (
+    fill(copy.PROJECT_NUMBER_NEWCOMERS, {
+      merged: hook("number.newcomers_merged", fmtInt(merged)),
+      closed: hook("number.newcomers_closed", fmtInt(fresh.n - merged)),
+    }) + (fresh.value < FEW_MERGED ? ` ${e(copy.PROJECT_NUMBER_BY_HAND)}` : "")
+  );
 }
 
 function headBlock(rec, mode, opts, ranked) {
@@ -290,7 +295,9 @@ function headBlock(rec, mode, opts, ranked) {
   const numberHead = `<div class="project-number" id="first-reply"><p class="project-number-label">${e(copy.PROJECT_NUMBER_LABEL)}</p>`;
   // The number people can quote: the share of outside pull requests answered within 14 days, first on every page. A
   // ranked project with too few of them, or none counted, says that instead; one that is not ranked has its reason (bannerBlock).
-  const number = measuredRow(ghost)
+  // So has one that reviews its work off GitHub: what GitHub shows of it says nothing about who gets an answer.
+  const elsewhere = copy.bareUnratedReason(d.unrated_reason) === "off_platform_routed";
+  const number = measuredRow(ghost) && !elsewhere
     ? numberHead +
       `<p class="project-number-value">${hook("number.answered", answeredPercent(ghost.value))}</p>` +
       `<p class="project-number-text">${fill(copy.PROJECT_NUMBER_TEXT, { count: hook("number.count", fmtInt(ghost.n)) })}` +

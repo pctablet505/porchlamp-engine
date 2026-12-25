@@ -233,8 +233,16 @@ export function computeVisibleRange(scrollTop, viewportHeight, totalRows, buffer
   return { start, end };
 }
 
-/** Estimated card height for the < 768px windowed card list (06 §5). */
+/** A card of the < 768px windowed card list (06 §5) and its 12px margin, at the browser's usual text size. */
 export const CARD_HEIGHT_PX = 80;
+
+/** The same as the list is drawn. Larger text makes every card taller alike (each keeps two lines, components.css), so a
+ *  drawn card says how much; until one is drawn, CARD_HEIGHT_PX. */
+export function cardPitch(container) {
+  const card = container.querySelector?.(".leaderboard-card");
+  const height = card && card.getBoundingClientRect ? card.getBoundingClientRect().height : 0;
+  return height > 0 ? height + 12 : CARD_HEIGHT_PX;
+}
 
 // --- The < 768px card list (06 §5). `renderCard` is the pure string form;
 // `createCardElement`/`updateCardElement` above are the DOM builders
@@ -243,7 +251,7 @@ export const CARD_HEIGHT_PX = 80;
 
 /** A card's answer: the share answered, or why there is none. */
 function cardAnswerHtml(row, short) {
-  if (row.no_reply_14d_share == null) return escapeHtml(copy.CARD_NO_NUMBER.replace("{reason}", copy.CARD_TOO_FEW));
+  if (row.no_reply_14d_share == null) return escapeHtml(copy.CARD_TOO_FEW);
   return `${answeredHtml(row)} ${escapeHtml(short ? copy.CARD_ANSWERED_SHORT : copy.CARD_ANSWERED)}`;
 }
 

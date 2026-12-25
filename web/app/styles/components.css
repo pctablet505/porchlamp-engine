@@ -679,19 +679,17 @@ input.control::placeholder {
 
 /* ---- Card list (< 768px leaderboard) ---- */
 /* No flex `gap` here: each real card's own `margin-bottom` supplies the
- * spacing, so a card's total vertical footprint (content + margin) is one
- * fixed number that matches components/table.js's CARD_HEIGHT_PX exactly —
- * the same fixed-height contract the desktop table's rows keep, needed for
- * the windowing spacers' inline heights to line up with real content. */
+ * spacing. Every card holds two lines that never wrap, so all cards of a list
+ * are equally tall at any text size, and the windowing spacers' inline heights
+ * (components/table.js cardPitch) line up with real content. */
 .leaderboard-cards {
   display: block;
 }
 
 .leaderboard-card {
-  height: 68px;
+  min-height: 68px; /* more with larger text, so the answer is never cut */
   box-sizing: border-box;
-  overflow: hidden;
-  margin-bottom: 12px; /* 68 + 12 = components/table.js CARD_HEIGHT_PX (80), the list's windowing pitch */
+  margin-bottom: 12px; /* 68 + 12 = components/table.js CARD_HEIGHT_PX (80); cardPitch adds the same 12 */
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-card);

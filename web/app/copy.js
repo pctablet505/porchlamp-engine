@@ -23,9 +23,10 @@ export const HOME_QUESTION = "Will they answer your pull request?";
 export const CARD_ANSWERED = "answered within two weeks";
 export const CARD_ANSWERED_SHORT = "answered";
 export const CARD_FIRST_REPLY = "to a first reply";
-/** In place of the share, where there is none: {reason} is CARD_TOO_FEW or a not-ranked project's reason. */
-export const CARD_NO_NUMBER = "No number: {reason}";
-export const CARD_TOO_FEW = "too few pull requests counted";
+/** In place of the share: on a listed project with too few pull requests counted, and, on a search, on one the ranking
+ *  leaves out ({reason} is its reason; its own page may still have a number). */
+export const CARD_TOO_FEW = "No number: too few pull requests counted";
+export const CARD_LEFT_OUT = "Left out: {reason}";
 export const NAV_NOT_RANKED = "Not ranked";
 
 export const TAB_RANKED = "Listed";
@@ -933,6 +934,8 @@ export const LIST_INTRO_ECOSYSTEM = "Porchlamp ranks {total} {ecosystem} open so
 export const LIST_INTRO_ECOSYSTEM_REPORT =
   "Among the {judged} judged {ecosystem} projects, {eco_share}% left most outside pull requests with no human reply, review, merge or close within {deadline_days} days or since, against {share}% across all {ecosystems_word} ecosystems.";
 export const LIST_INTRO_LENS = "This view ranks {total} projects for {lens}.";
+/** A language's list seen through a lens that has no address of its own for it. */
+export const LIST_INTRO_ECOSYSTEM_LENS = "This view ranks {total} {ecosystem} projects for {lens}.";
 /** The first-timer lens's lists: the words people search for, then the lens's gate (porchlamp/core/persona.py). */
 export const LIST_INTRO_FIRST_TIMERS = "Porchlamp ranks {total} open source projects for beginners and {lens}, by what happens to a stranger's pull request, not by stars.";
 export const LIST_INTRO_ECOSYSTEM_FIRST_TIMERS = "Porchlamp ranks {total} {ecosystem} open source projects for beginners and {lens}, by what happens to a stranger's pull request, not by stars.";
@@ -1204,9 +1207,12 @@ export const PARAM_MEANINGS = Object.freeze({
 /** The number block of a project's page: its label, and the lines under the number; {count} is how many were measured.
  *  Only people count as an answer: the engine skips bots' replies and closes (porchlamp/core/gates.py). */
 export const PROJECT_NUMBER_LABEL = "Answered within two weeks";
-export const PROJECT_NUMBER_TEXT = "of {count} pull requests from outside the project. A person replied, reviewed, merged or closed; bots do not count.";
+export const PROJECT_NUMBER_TEXT = "of {count} pull requests from outside the project. A person replied, reviewed, merged or closed; known bots do not count.";
 export const PROJECT_NUMBER_WAIT = "When someone answers, it usually takes {time}.";
-export const PROJECT_NUMBER_NEWCOMERS = "Newcomers, people with nothing merged here in the past year: {merged} of their pull requests were merged, {closed} were closed without a merge.";
+/** What GitHub shows, never a verdict: some projects add accepted work by hand and then close the pull request. */
+export const PROJECT_NUMBER_NEWCOMERS = "Newcomers, people with nothing merged here in the past year: GitHub shows {merged} of their pull requests as merged and {closed} as closed.";
+/** After it where few are merged, because there a reader would take "closed" for "refused". */
+export const PROJECT_NUMBER_BY_HAND = "Some projects add accepted work by hand, and GitHub shows that as closed too.";
 /** In place of the number of a ranked project below the share's minimum sample, on its page and in the table. */
 export const PROJECT_NUMBER_NONE = "Too few to tell";
 export const PROJECT_NUMBER_NONE_TEXT = "Fewer than ten pull requests from outside the project could be counted for this.";

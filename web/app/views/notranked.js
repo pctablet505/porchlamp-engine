@@ -436,12 +436,12 @@ export function adoptNotRankedBoard(root, state, doc) {
 //: How many not-ranked projects a search shows beside the ranked ones; the second tab lists them all.
 const FOUND_UNRANKED_MAX = 5;
 
-/** The answer of a project that is not ranked: the share answered where its pull requests were counted, else why there
- *  is none (a project only the lens leaves out: the lens's reason). */
+/** The answer of a project that is not ranked: the share answered where its pull requests were counted, else why it
+ *  is left out (a project only the lens leaves out: the lens's reason). */
 function foundAnswerHtml(row) {
   if (row.counted) return `<b>${answeredPercent(row.unanswered / row.counted)}</b> ${escapeHtml(copy.CARD_ANSWERED)}`;
   const name = copy.NOT_RANKED_LIST_NAMES[notRankedRowReason(row)];
-  return escapeHtml(name ? copy.CARD_NO_NUMBER.replace("{reason}", name) : copy.personaGateReason(row.persona_gate_reason));
+  return escapeHtml(name ? copy.CARD_LEFT_OUT.replace("{reason}", name) : copy.personaGateReason(row.persona_gate_reason));
 }
 
 /** On a search in the ranked list: the not-ranked projects it matches, the exact name first, each with its answer. The

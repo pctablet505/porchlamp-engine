@@ -3253,12 +3253,20 @@ test("project: the first number is the share answered of every counted pull requ
   const helm = [
     "Answered within two weeks",
     "40%",
-    "of 354 pull requests from outside the project. A person replied, reviewed, merged or closed; bots do not count. When someone answers, it usually takes 15.5 hours.",
-    "Newcomers, people with nothing merged here in the past year: 10 of their pull requests were merged, 41 were closed without a merge.",
+    "of 354 pull requests from outside the project. A person replied, reviewed, merged or closed; known bots do not count. When someone answers, it usually takes 15.5 hours.",
+    "Newcomers, people with nothing merged here in the past year: GitHub shows 10 of their pull requests as merged and 41 as closed. Some projects add accepted work by hand, and GitHub shows that as closed too.",
   ];
   assert.deepEqual(lines(block(rec)), helm);
   assert.deepEqual(lines(block(rec, "panel")), helm, "the panel says the same");
   assert.ok(projectHtml(rec, "page").indexOf('id="first-reply"') < projectHtml(rec, "page").indexOf('id="answer"'), "it comes before the sentence");
+  // openssl/openssl in December: it applies the work itself and closes the pull request, so "closed" is never called refused.
+  const openssl = structuredClone(rec);
+  Object.assign(row(openssl, "mr_first_rate"), { value: 0, n: 232 });
+  assert.match(lines(block(openssl))[3], /GitHub shows 0 of their pull requests as merged and 232 as closed\. Some projects add accepted work by hand/);
+  // Where many are merged the counts say enough.
+  const open = structuredClone(rec);
+  Object.assign(row(open, "mr_first_rate"), { value: 0.6, n: 50 });
+  assert.ok(lines(block(open))[3].endsWith("GitHub shows 30 of their pull requests as merged and 20 as closed."));
   // Without a measured wait, or with too few newcomers to say, only that line goes.
   const bare = structuredClone(rec);
   row(bare, "ttfhr_hours").unmeasured_reason = "insufficient_n";
@@ -3285,6 +3293,23 @@ test("project: a page without the number says why in its place, and never shows 
   // An unanswered project's reason is its number; one left out for another reason has the reason in the open instead.
   const manim = projectHtml(PROJECT_RECORDS["3b1b__manim"], "page").split("<details")[0];
   assert.ok(manim.includes('data-v="number.answered"') && !manim.includes("gate-banner"));
+});
+
+test("project: one that reviews its work off GitHub opens with that reason, never with a share GitHub cannot know", () => {
+  // golang/go in December: 377 counted on GitHub, 1% of them answered there, because Go answers on Gerrit
+  const go = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+  Object.assign(go.detail, { rank: null, eligible: true, rated: false, gate_reason: null, unrated_reason: "unrated: off_platform_routed" });
+  go.answer = null;
+  Object.assign(go.evidence.find((e) => e.param_id === "gr14_ghost_rate"), { value: 0.9894, n: 377, unmeasured_reason: null });
+  Object.assign(go.evidence.find((e) => e.param_id === "mr_first_rate"), { value: 0, n: 37, unmeasured_reason: null });
+  for (const mode of ["page", "panel"]) {
+    const open = projectHtml(go, mode).split("<details")[0];
+    assert.ok(!open.includes('data-v="number.') && !open.includes(copy.PROJECT_NUMBER_LABEL), mode);
+    assert.ok(open.includes("Contribution activity happens off-platform and cannot be measured here."), mode);
+  }
+  // the same record left out for thin evidence keeps the number it has
+  go.detail.unrated_reason = "unrated: insufficient_evidence";
+  assert.ok(projectHtml(go, "page").split("<details")[0].includes('data-v="number.answered"'));
 });
 
 test("project: the median first reply follows project_pages.reply_time_text, hours under 48 and days with their hours", () => {
@@ -3438,7 +3463,7 @@ import {
   patchCardBody,
   PRERENDERED_BOARD_CLASS,
 } from "../views/leaderboard.js";
-import { CARD_HEIGHT_PX, computeVisibleRange } from "../components/table.js";
+import { CARD_HEIGHT_PX, cardPitch, computeVisibleRange } from "../components/table.js";
 import { requestSignature } from "../state.js";
 
 // ---- a small reader of the board's markup into the fake DOM (the fake has no parser)
@@ -4076,7 +4101,7 @@ const LIST_COPY = [
   "HOME_BROWSE_SUMMARY", "HOME_BROWSE_RANKING_LABEL", "HOME_BROWSE_FIRST_TIMERS_LABEL", "HOME_BROWSE_FASTEST_LABEL", "HOME_BROWSE_FASTEST_ALL",
   "LIST_RANKINGS_HEADING", "LIST_INTRO_RANKINGS", "LIST_INTRO_ECOSYSTEM", "LIST_INTRO_ECOSYSTEM_REPORT", "LIST_INTRO_LENS",
   "LIST_INTRO_FIRST_TIMERS", "LIST_INTRO_ECOSYSTEM_FIRST_TIMERS", "LIST_INTRO_FIRST_TIMER_GATE", "LIST_INTRO_WEIGHS", "LIST_WEIGHT_ITEM", "LIST_AND", "LIST_INTRO_FASTEST",
-  "LIST_INTRO_FASTEST_ECOSYSTEM", "LIST_INTRO_FASTEST_SAMPLE", "LIST_CAVEAT_FASTEST", "COLUMN_FIRST_REPLY",
+  "LIST_INTRO_ECOSYSTEM_LENS", "LIST_INTRO_FASTEST_ECOSYSTEM", "LIST_INTRO_FASTEST_SAMPLE", "LIST_CAVEAT_FASTEST", "COLUMN_FIRST_REPLY",
   "REPLY_SAMPLE_TEXT", "LENS_PHRASES", "NUMBER_WORDS",
   // the not-ranked lists by reason (PR 2)
   "NOT_RANKED_LIST_NAMES", "NOT_RANKED_LIST_PAGE_OF", "NOT_RANKED_LIST_REASONS", "NOT_RANKED_LIST_COUNT", "NOT_RANKED_LIST_TEST",
@@ -4219,6 +4244,23 @@ test("lists: the prerender draws a page of the ranking and a preset from its add
   const home = drawPage(frame, { path: "index.html", view: "ranked" }, { snapshot: SNAPSHOT_DOC, report: REPORT_EXAMPLE, leaderboard: HOME_LEADERBOARD });
   assert.ok(home.includes("<title>Page not found | Porchlamp</title>"), "a page without an address keeps the head the export wrote");
   assert.throws(() => stateForAddress("/methodology/"), /not the address of a list/);
+});
+
+test("lists: a language's list seen through a lens names the lens, because the count is the lens's", () => {
+  const seen = (extra) => listHead(atAddress("/python/", { leaderboard: listBoard(LIST_ROWS, { total: 185 }), methodology: METHODOLOGY_DOC, ...extra })).sentences[0].text;
+  assert.equal(seen({ persona: "career_capital" }), "This view ranks 185 Python projects for building career capital.");
+  assert.match(seen({}), /^Porchlamp ranks 185 Python open source projects to contribute to/);
+});
+
+test("cards: a list's cards grow with the reader's text, and the space kept for the rest of the list grows with them", () => {
+  const drawn = (height) => ({ querySelector: (sel) => (sel === ".leaderboard-card" && height ? { getBoundingClientRect: () => ({ height }) } : null) });
+  assert.equal(cardPitch(drawn(0)), CARD_HEIGHT_PX, "nothing drawn yet");
+  assert.equal(cardPitch(drawn(68)), CARD_HEIGHT_PX, "the usual text size");
+  assert.equal(cardPitch(drawn(121)), 133, "text at 200%");
+  const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "styles", "components.css"), "utf8");
+  const rule = (sel) => css.slice(css.indexOf(`\n${sel} {`)).split("}")[0];
+  assert.ok(/min-height: 68px/.test(rule(".leaderboard-card")) && !/\n  (height|overflow):/.test(rule(".leaderboard-card")), "no card cuts its answer off");
+  for (const line of [".repo-line-name", ".leaderboard-card-replies"]) assert.match(rule(line), /white-space: nowrap/, `${line} keeps to one line, so every card is equally tall`);
 });
 
 test("lists: a fastest list's count is the rows it lists, not the projects in scope", () => {
@@ -4618,7 +4660,7 @@ test("search: the projects left out that match are shown with their answer or wh
   assert.equal(typed.below, "the tabs", "the project that was typed comes before the ranked ones that only contain it");
   assert.deepEqual(typed.cards.slice(0, 3), [
     ["langchain-ai/langchain", "10% answered within two weeks"],
-    ["acme/langchain-tools", "No number: no recent human activity"],
+    ["acme/langchain-tools", "Left out: no recent human activity"],
     ["langchain-ai/langgraph", "21% answered within two weeks"],
   ]);
   assert.equal(typed.cards.length, 5, "a few of them: the second tab lists them all");

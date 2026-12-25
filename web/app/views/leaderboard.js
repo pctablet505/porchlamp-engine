@@ -32,7 +32,7 @@ import {
   renderColumnHeader,
   groupThousands,
   ROW_HEIGHT_PX,
-  CARD_HEIGHT_PX,
+  cardPitch,
 } from "../components/table.js";
 import { patchRows } from "../components/patch.js";
 import { fill, hook } from "../components/fill.js";
@@ -526,7 +526,8 @@ export function listHead(state) {
     const text = routeTitle(route.id, slots).replace(TITLE_SITE_SUFFIX, "");
     heading = { html: escapeHtml(text), text };
     if (kind === "ecosystem") {
-      add(copy.LIST_INTRO_ECOSYSTEM);
+      words.lens = copy.LENS_PHRASES[state.persona]; // set when a lens cuts the list; its count is not the language's
+      add(words.lens ? copy.LIST_INTRO_ECOSYSTEM_LENS : copy.LIST_INTRO_ECOSYSTEM);
       const eco = report && Array.isArray(report.ecosystems) ? report.ecosystems.find((e) => e.key === fixed.eco) : null;
       const values = report && report.values ? report.values : {};
       if (eco && !searched) {
@@ -988,8 +989,9 @@ export function patchTableBody(tbody, doc, rows, range, opts) {
 export function patchCardBody(container, doc, rows, range, opts) {
   const optsAt = rowOptsOf(rows, opts);
   const { start, end } = range;
-  const topHeight = start * CARD_HEIGHT_PX;
-  const bottomHeight = Math.max(0, rows.length - end) * CARD_HEIGHT_PX;
+  const pitch = cardPitch(container);
+  const topHeight = start * pitch;
+  const bottomHeight = Math.max(0, rows.length - end) * pitch;
 
   const windowed = [{ kind: "spacer-top", height: topHeight }];
   for (let i = start; i < end; i++) windowed.push({ kind: "row", row: rows[i], index: i });

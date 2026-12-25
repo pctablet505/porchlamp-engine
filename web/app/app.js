@@ -84,7 +84,7 @@ import { renderDrawer } from "./views/drawer.js";
 import { parseRepoSlug, runLiveCheck } from "./livecheck.js";
 import { runLiveReplySample } from "./lookup.js";
 import { renderKeymapOverlay, actionForKeyEvent } from "./components/keymap.js";
-import { computeVisibleRange, rowKey, ROW_HEIGHT_PX, CARD_HEIGHT_PX, isPlainLeftClick } from "./components/table.js";
+import { computeVisibleRange, rowKey, ROW_HEIGHT_PX, cardPitch, isPlainLeftClick } from "./components/table.js";
 import {
   renderAppHeader,
   renderChip,
@@ -351,7 +351,7 @@ export function boot(win = window, doc = document) {
     if (viewport.isMobile) {
       const container = main.querySelector("[data-leaderboard-cards]");
       if (container) {
-        const range = computeVisibleRange(viewport.scrollTop, viewport.height, rows.length, 8, CARD_HEIGHT_PX);
+        const range = computeVisibleRange(viewport.scrollTop, viewport.height, rows.length, 8, cardPitch(container));
         patchCardBody(container, doc, rows, range, opts);
       }
     } else {
@@ -546,6 +546,7 @@ export function boot(win = window, doc = document) {
       forgetOtherShapes("ranked");
     }
     if (shape.startsWith("table")) patchLeaderboardBody(state);
+    else syncTabCounts(state); // no row matches, and the left-out projects may have loaded after the shell was drawn
     syncFoundUnranked(main, state, doc);
     drawnListHead = syncListHead(main, state, drawnListHead);
   }
@@ -1592,7 +1593,7 @@ export function boot(win = window, doc = document) {
     const container = main.querySelector("[data-leaderboard-tbody], [data-leaderboard-cards]");
     if (!container) return;
     const vp = currentViewport();
-    const itemHeight = vp.isMobile ? CARD_HEIGHT_PX : ROW_HEIGHT_PX;
+    const itemHeight = vp.isMobile ? cardPitch(container) : ROW_HEIGHT_PX;
     const headerSticky =
       header && typeof win.getComputedStyle === "function" && win.getComputedStyle(header).position === "sticky"
         ? header.getBoundingClientRect().height
