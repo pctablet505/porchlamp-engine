@@ -1165,6 +1165,14 @@ def test_the_verifier_expects_the_ignored_count_and_share_hooks_only_when_the_ev
     assert "bh.ignored" not in verify_static_export._black_hole_hooks(_holed(ignored=9))
 
 
+def test_the_verifier_expects_no_number_of_a_project_that_reviews_its_work_off_github():
+    # golang/go in December 2026: GitHub shows 1% of 377 answered, because Go answers on Gerrit
+    evidence = [{"param_id": "gr14_ghost_rate", "value": 0.9894, "n": 377, "unmeasured_reason": None}]
+    expected = verify_static_export._expected_number_hooks
+    assert expected({"unrated_reason": "unrated: off_platform_routed"}, evidence) == {}
+    assert expected({"unrated_reason": "unrated: insufficient_evidence"}, evidence) == {"number.answered": "1%", "number.count": "377"}
+
+
 def test_the_project_view_prints_each_value_as_the_verifier_formats_it_in_page_and_panel_mode():
     drawn = _drawn_in_both_modes()
     assert {p.name for p in drawn} == {"vllm-project__vllm.json", "keras-team__keras.json", "3b1b__manim.json"}

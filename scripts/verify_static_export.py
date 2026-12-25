@@ -1856,7 +1856,10 @@ def _answered(no_reply_share: float) -> str:
 def _expected_number_hooks(detail: dict, evidence: Optional[list[dict]]) -> dict[str, str]:
     """The number a project's page opens with: the share of its counted pull requests answered within the deadline, how
     many were counted, the wait where one is measured, and what became of newcomers' pull requests where ten or more
-    were merged or closed. A project left out as unanswered has the share in its own record. Empty without a share."""
+    were merged or closed. A project left out as unanswered has the share in its own record. Empty without a share, and for
+    a project that reviews its work off GitHub: what GitHub shows of it is not its answer."""
+    if (detail.get("unrated_reason") or "").endswith("off_platform_routed"):
+        return {}
     rows = {row["param_id"]: row for row in evidence or [] if not row["unmeasured_reason"] and row["value"] is not None}
     share, reply, fresh = (rows.get(pid) for pid in ("gr14_ghost_rate", "ttfhr_hours", "mr_first_rate"))
     left_out = detail.get("black_hole_evidence")
