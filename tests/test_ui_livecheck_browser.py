@@ -151,7 +151,7 @@ const title = await until(() => {
   const el = doc.querySelector('#drawer-title');
   return el && el.textContent.trim() === 'bulk/repo-0133' ? el : null;
 }, 20000);
-const scored = await until(() => doc.querySelector('.drawer [data-drawer-compare="bulk/repo-0133"]'), 20000);
+const scored = await until(() => doc.querySelector('.drawer #rating'), 20000);
 return {
   title: title ? title.textContent.trim() : null,
   hasComposite: Boolean(scored),

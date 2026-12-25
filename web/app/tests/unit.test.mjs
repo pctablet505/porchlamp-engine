@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import vm from "node:vm";
 
-import { decidingTieLevel, SORTABLE_COLUMNS, renderColumnHeader, sortColumnLabel } from "../components/table.js";
+import { decidingTieLevel, renderColumnHeader, sortColumnLabel } from "../components/table.js";
 import { KEY_ACTIONS, actionForKeyEvent } from "../components/keymap.js";
 import { renderCoverageBadge, renderQuadrant } from "../components/badge.js";
 import { renderBrand } from "../components/brand.js";
@@ -92,20 +92,6 @@ test("decidingTieLevel: level 8 (tied through every client-visible level, owner/
   const a = { porchlamp: 77.0, coverage: 0.9, p_responsiveness: 80, friction: 20, leverage: 70, owner: "aaa", name: "deep" };
   const b = { porchlamp: 77.0, coverage: 0.9, p_responsiveness: 80, friction: 20, leverage: 70, owner: "zzz", name: "deep" };
   assert.equal(decidingTieLevel(a, b), 8);
-});
-
-// -------------------------------------------------------------------- U-3
-test("SORTABLE_COLUMNS excludes every vanity/decorative column (stars, quadrant, suspicion, delta, repository)", () => {
-  for (const forbidden of ["stars", "quadrant", "suspicion", "delta", "repository"]) {
-    assert.ok(!SORTABLE_COLUMNS.has(forbidden), `${forbidden} must not be sortable (U-3)`);
-  }
-  assert.ok(SORTABLE_COLUMNS.has("rank"));
-  assert.ok(SORTABLE_COLUMNS.has("porchlamp"));
-  assert.ok(SORTABLE_COLUMNS.has("coverage"));
-  assert.ok(SORTABLE_COLUMNS.has("tier"));
-  for (const pillar of ["responsiveness", "criticality", "governance", "rigor", "accessibility"]) {
-    assert.ok(SORTABLE_COLUMNS.has(`p_${pillar}`));
-  }
 });
 
 // -------------------------------------------------------------------- 06 §5
@@ -1151,7 +1137,8 @@ test("SEO: static canonical, root robots.txt on the site's own domain, canonical
 
 // ---- PR 1 UX/UI fixes ---------------------------------------------------------------------
 
-import { projectRowForLens, deriveTierCeiling } from "../views/drawer.js";
+import { projectRowForLens } from "../views/drawer.js";
+import { deriveTierCeiling } from "../views/project.js";
 import { createRowElement, createCardElement } from "../components/table.js";
 import { flattenGroups } from "../views/notranked.js";
 import { renderOnboardingBanner } from "../views/leaderboard.js";
@@ -1186,7 +1173,7 @@ test("drawer: classifyKindForLens and projectRowForLens project a persona-rated 
   assert.ok(html.includes("B (capped)"), "derived tier_ceiling shows (capped) badge in drawer");
 });
 
-test("drawer: deriveTierCeiling matches backend _no_ceiling_or_band coverage thresholds", () => {
+test("project: deriveTierCeiling matches backend _no_ceiling_or_band coverage thresholds", () => {
   assert.equal(deriveTierCeiling(0.9), null);
   assert.equal(deriveTierCeiling(0.8999), "A");
   assert.equal(deriveTierCeiling(0.85), "A");

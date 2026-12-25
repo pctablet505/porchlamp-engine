@@ -2,7 +2,7 @@
 
 MEASURED defects (2026-10-12, live site, Chrome at 375 px):
 
-* Configure weights laid out 966 px wide and Not ranked 415 px (the browser then zooms out and the page is unreadable);
+* Not ranked laid out 415 px wide (the browser then zooms out and the page is unreadable);
 * the repository panel was 479 px wide: its title was cut off at the left edge and the radar chart half off-screen;
 * the header was ``position: sticky`` and wrapped to 330 px, so 40% of every screen was controls;
 * the Methodology tab sat off the right edge of the tab bar, with no hint it was there;
@@ -103,22 +103,6 @@ return { unnamed, total: doc.querySelectorAll('select, input, textarea').length 
 """
 )
 
-_COMPARE_ENTER = (
-    _READY
-    + """
-const input = await until(() => doc.querySelector('[data-compare-search]'), 15000);
-if (!input) return { missing: 'the compare search box' };
-input.focus();
-input.value = %r;
-input.dispatchEvent(new win.Event('input', { bubbles: true }));
-const found = await until(() => doc.querySelector('[data-compare-add]'), 15000);
-if (!found) return { missing: 'a search result' };
-input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-await sleep(1500);
-return { chips: doc.querySelectorAll('[data-compare-remove]').length, focusKept: doc.activeElement && doc.activeElement.matches('[data-compare-search]') };
-"""
-)
-
 #: The header's search is the same on every page; on a view that lists no projects (the methodology) it opens the
 #: rankings with the query, in place, as its plain form would on a page without the app.
 _SEARCH_FROM_METHODOLOGY = (
@@ -214,55 +198,22 @@ return {
 """
 )
 
-_MATRIX_CORNERS = (
-    _READY
-    + """
-await until(() => doc.querySelectorAll('.matrix-corner-label').length === 4, 15000);
-await sleep(300);
-const stage = doc.querySelector('.matrix-stage').getBoundingClientRect();
-const midX = stage.left + stage.width / 2;
-const midY = stage.top + stage.height / 2;
-const corners = {};
-for (const cls of ['top-left', 'top-right', 'bottom-left', 'bottom-right']) {
-  const el = doc.querySelector('.matrix-corner-' + cls);
-  const r = el.getBoundingClientRect();
-  corners[cls] = { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
-}
-return { midX, midY, corners };
-"""
-)
-
-_CONFIGURE_THEAD = (
-    _READY
-    + """
-const tr0 = await until(() => doc.querySelector('[data-configure-tbody] tr'), 15000);
-await sleep(300);
-const th = doc.querySelector('[data-configure-thead] th');
-const thRect = th.getBoundingClientRect();
-const tr0Rect = tr0.getBoundingClientRect();
+#: A saved link to a view the site no longer has, opened in the page (the app sends its reader on with a page load, so
+#: the frame's document is read again): the address and the view the reader ends up on.
+_RETIRED = """
+const now = () => frame.contentDocument;
+const drawn = await until(() => (now().querySelector('.leaderboard-table tbody tr, .leaderboard-card, .not-found, #drawer-title')), 20000);
+if (!drawn) return { missing: 'a view', address: frame.contentWindow.location.pathname };
+await sleep(500);
+const at = frame.contentWindow;
 return {
-  thPosition: win.getComputedStyle(th).position,
-  thBottom: thRect.bottom,
-  tr0Top: tr0Rect.top,
+  address: at.location.pathname + at.location.search,
+  heading: [...now().querySelectorAll('h1, #drawer-title')].map((el) => el.textContent.trim()),
+  projects: [...now().querySelectorAll('.not-found-projects a')].map((el) => ({ href: el.getAttribute('href'), height: el.getBoundingClientRect().height })),
+  rows: [...now().querySelectorAll('.leaderboard-card')].map((el) => `${el.dataset.owner}/${el.dataset.name}`),
+  innerWidth: at.innerWidth, scrollWidth: now().documentElement.scrollWidth,
 };
 """
-)
-
-_CONFIGURE_1100 = (
-    _READY
-    + """
-await until(() => doc.querySelector('[data-configure-tbody] tr'), 15000);
-await sleep(300);
-const table = doc.querySelector('.configure-table-col .leaderboard-table').getBoundingClientRect();
-const col = doc.querySelector('.configure-table-col').getBoundingClientRect();
-return {
-  innerWidth: win.innerWidth,
-  scrollWidth: doc.documentElement.scrollWidth,
-  tableRight: table.right,
-  colRight: col.right,
-};
-"""
-)
 
 _MOBILE_CARD_LONG_NAME = (
     _READY
@@ -331,9 +282,6 @@ def measured(tmp_path_factory):
         for tab, path, settle, inject in (
             ("ranked", "./", 1500, ""),
             ("notranked", "./not-ranked/", 2500, _LONG_NOT_RANKED_ROW),
-            ("matrix", "./matrix/", 2500, ""),
-            ("compare", "./compare/", 1500, ""),
-            ("configure", "./weights/", 3500, ""),
             ("methodology", "./methodology/", 2500, ""),
         )
     ]
@@ -345,7 +293,6 @@ def measured(tmp_path_factory):
         {"name": "active-tab", "path": "./methodology/", **PHONE, "script": _ACTIVE_TAB},
         {"name": "pager", "path": "./?page_size=20", **DESKTOP, "script": _PAGER_REVEAL},
         {"name": "chip", "path": "./", **DESKTOP, "script": _HEADER_CHIP},
-        {"name": "compare-enter", "path": "./compare/", **DESKTOP, "script": _COMPARE_ENTER % first["name"]},
         {"name": "search-from-methodology", "path": "./methodology/", **DESKTOP, "script": _SEARCH_FROM_METHODOLOGY % first["name"]},
         {"name": "tablet-ranked", "path": "./", **TABLET, "script": _TABLET_RANKED},
         {"name": "tablet-persona", "path": "./?persona=senior_systems", **TABLET, "script": _TABLET_RANKED},
@@ -355,9 +302,11 @@ def measured(tmp_path_factory):
         {"name": "tablet-nav", "path": "./", **TABLET, "script": _TABLET_NAV},
         {"name": "mobile-sort", "path": "./", **PHONE, "script": _MOBILE_SORT},
         {"name": "desktop-sticky-nav", "path": "./", **DESKTOP, "script": _DESKTOP_STICKY_NAV},
-        {"name": "matrix-corners", "path": "./matrix/", **DESKTOP, "script": _MATRIX_CORNERS},
-        {"name": "configure-thead", "path": "./weights/", **DESKTOP, "script": _CONFIGURE_THEAD},
-        {"name": "configure-1100", "path": "./weights/", "width": 1100, "height": 800, "script": _CONFIGURE_1100},
+        {"name": "retired-matrix", "path": f"./matrix/?q={first['name']}", **PHONE, "script": _RETIRED},
+        {"name": "retired-weights", "path": "./weights/?w=0.3,0.2,0.2,0.2,0.1&sort=-coverage&page=2", **PHONE, "script": _RETIRED},
+        {"name": "retired-compare-one", "path": f"./compare/?cmp={first['owner']}%2F{first['name']}", **PHONE, "script": _RETIRED},
+        {"name": "retired-compare-two", "path": f"./compare/?persona=first_timer&cmp={first['owner']}%2F{first['name']}%2Cno-such-owner%2Fno-such-name",
+         **PHONE, "script": _RETIRED},
         {"name": "mobile-card-long-name", "path": "./", **PHONE, "script": _MOBILE_CARD_LONG_NAME},
         {"name": "chip-table", "path": "./", **DESKTOP, "script": _CHIP_BESIDE_LONG_NAME % (
             ".leaderboard-table tbody tr[data-owner]", "a table row", "item.querySelector('td[data-cell=repository]')")},
@@ -368,15 +317,12 @@ def measured(tmp_path_factory):
         for tab, path, settle in (
             ("ranked", "./", 1500),
             ("notranked", "./not-ranked/", 2500),
-            ("matrix", "./matrix/", 2500),
-            ("compare", "./compare/", 1500),
-            ("configure", "./weights/", 3500),
         )
     ]
     return ui_browser.probe(site, cases, tmp)
 
 
-@pytest.mark.parametrize("tab", ["ranked", "notranked", "matrix", "compare", "configure", "methodology"])
+@pytest.mark.parametrize("tab", ["ranked", "notranked", "methodology"])
 def test_no_screen_is_wider_than_the_phone(measured, tab):
     got = measured[f"width-{tab}"]
     assert got["innerWidth"] == 375, got  # the browser did not zoom out to fit a wide page
@@ -416,18 +362,11 @@ def test_going_to_the_next_page_from_the_bottom_returns_to_the_top_of_the_list(m
     assert got["status"].startswith("Page 2"), got
 
 
-@pytest.mark.parametrize("tab", ["ranked", "notranked", "matrix", "compare", "configure"])
+@pytest.mark.parametrize("tab", ["ranked", "notranked"])
 def test_every_form_control_has_a_name(measured, tab):
     got = measured[f"names-{tab}"]
     assert got["total"] > 0, got  # the case really found the controls
     assert got["unnamed"] == [], got
-
-
-def test_enter_in_the_compare_search_adds_the_first_match(measured):
-    got = measured["compare-enter"]
-    assert "missing" not in got, got
-    assert got["chips"] == 1, got
-    assert got["focusKept"] is True, got  # the next repository can be typed straight away
 
 
 def test_the_header_search_on_the_methodology_page_opens_the_rankings_with_the_query(measured):
@@ -467,7 +406,7 @@ def test_the_ranked_table_never_scrolls_the_page_sideways_on_a_laptop(measured):
 
 def test_tablet_768px_nav_shows_every_entry_without_scrolling(measured):
     row = measured["tablet-nav"]
-    assert row["tabs"] >= 7
+    assert row["tabs"] >= 4
     assert row["scrollWidth"] <= row["clientWidth"], row
 
 
@@ -483,26 +422,27 @@ def test_desktop_primary_nav_stays_sticky_below_header(measured):
     assert got["topPx"] >= 40, got
 
 
-def test_matrix_corner_labels_sit_in_all_four_corners(measured):
-    got = measured["matrix-corners"]
-    c = got["corners"]
-    assert c["top-left"]["cx"] < got["midX"] and c["top-left"]["cy"] < got["midY"], got
-    assert c["top-right"]["cx"] > got["midX"] and c["top-right"]["cy"] < got["midY"], got
-    assert c["bottom-left"]["cx"] < got["midX"] and c["bottom-left"]["cy"] > got["midY"], got
-    assert c["bottom-right"]["cx"] > got["midX"] and c["bottom-right"]["cy"] > got["midY"], got
+def test_a_saved_link_to_a_view_the_site_no_longer_has_opens_the_rankings(measured):
+    got = measured["retired-matrix"]
+    assert "missing" not in got, got
+    query = got["address"].removeprefix("/?q=")
+    assert got["address"] == f"/?q={query}" and query, got  # the search the link named stays
+    assert got["rows"] and all(query in row.lower() for row in got["rows"]), got
+    got = measured["retired-weights"]
+    assert "missing" not in got, got
+    assert got["address"] == "/" and len(got["rows"]) > 5, got
 
 
-def test_configure_sticky_thead_does_not_overlap_first_row_at_scroll_zero(measured):
-    got = measured["configure-thead"]
-    assert got["thPosition"] == "sticky", got
-    assert got["thBottom"] <= got["tr0Top"] + 1, got
-
-
-def test_configure_1100px_table_fits_inside_its_column_without_overflow(measured):
-    got = measured["configure-1100"]
-    assert got["innerWidth"] == 1100, got
-    assert got["scrollWidth"] <= got["innerWidth"], got
-    assert got["tableRight"] <= got["colRight"] + 1, got
+def test_a_saved_comparison_opens_its_project_or_lists_them(measured):
+    got = measured["retired-compare-one"]
+    assert "missing" not in got, got
+    assert got["address"].startswith("/projects/") and got["heading"], got
+    got = measured["retired-compare-two"]
+    assert "missing" not in got, got
+    assert got["address"].startswith("/compare/?persona=first_timer&cmp="), got  # the address stays, for a reload
+    assert len(got["heading"]) == 1 and [link["href"] for link in got["projects"]][1:] == ["/projects/no-such-owner/no-such-name/"], got
+    assert all(link["height"] >= 44 for link in got["projects"]), got
+    assert got["innerWidth"] == 375 and got["scrollWidth"] <= 375, got
 
 
 def test_mobile_card_clamps_long_repository_name_within_fixed_card_height(measured):

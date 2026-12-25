@@ -55,9 +55,6 @@
   --quad-crucible: var(--on-light, #4f46e5) var(--on-dark, #6366f1);
   --quad-nursery: var(--on-light, #92400e) var(--on-dark, #f59e0b);
   --quad-graveyard: var(--on-light, #b91c1c) var(--on-dark, #ef4444);
-  --quad-sweet-spot-wash: var(--on-light, rgba(6, 95, 70, 0.08)) var(--on-dark, rgba(16, 185, 129, 0.1));
-  --quad-crucible-wash: var(--on-light, rgba(79, 70, 229, 0.08)) var(--on-dark, rgba(99, 102, 241, 0.1));
-  --quad-nursery-wash: var(--on-light, rgba(146, 64, 14, 0.08)) var(--on-dark, rgba(245, 158, 11, 0.1));
   --quad-graveyard-wash: var(--on-light, rgba(185, 28, 28, 0.08)) var(--on-dark, rgba(239, 68, 68, 0.1));
 
   /* Coverage bands */
@@ -69,7 +66,6 @@
   /* Functional accents */
   --accent-cyan: var(--on-light, #155e75) var(--on-dark, #06b6d4);  /* link and label text: 4.5:1 or better on every light surface, the hovered row's included */
   --accent-violet: #8b5cf6;
-  --accent-warning: #dc2626;
   --accent-success: #22c55e;
 
   /* Corpus meter (rated / gated / unrated share of a snapshot).

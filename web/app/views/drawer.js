@@ -16,9 +16,6 @@ import { projectPath } from "../routes.js";
 import { renderProject, deriveTierCeiling } from "./project.js";
 import { escapeHtml } from "../escape.js";
 
-// The coverage ceiling band is derived in project.js (it also reads the persona rows); drawer.js hands it on.
-export { deriveTierCeiling };
-
 /**
  * Locates a repo's record. The drawer's ONLY source is
  * `state.repoDetailByKey` — the result of `GET /v1/porchlamp/repos/{o}/{n}`

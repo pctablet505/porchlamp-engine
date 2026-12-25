@@ -3,10 +3,8 @@
 For a grid of requests -- /leaderboard for every persona x every sort (both
 directions, and none) x ecosystem/search filters x pages; /not-ranked for
 every persona x ecosystem x search; /repos/{owner}/{name} and its /evidence
-for every repo (or a sample, --quick) plus unknown ones; /snapshot,
-/matrix, /methodology; /reproject for the persona presets, one-hot and
-seeded random weight vectors over EVERY page of the full custom ranking;
-and the error cases the UI can reach -- this asks the API itself
+for every repo (or a sample, --quick) plus unknown ones; /snapshot and
+/methodology; and the error cases the UI can reach -- this asks the API itself
 (Starlette's ``TestClient`` on ``porchlamp.serve.app.create_app`` over the same
 database) and the site's ``api.js`` (under Node, reading the exported
 files through ``scripts/static_parity.mjs``), and requires identical
@@ -85,9 +83,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PARITY_JS = REPO_ROOT / "scripts" / "static_parity.mjs"
 
 #: (name, text in api.js, replacement). Each breaks one behaviour the grid
-#: is meant to pin; each must be caught. Coverage is rounded to RATIO_DECIMALS before the clamp to 1, as the API rounds it,
-#: so a missing clamp, or a weight total summed left to right instead of CPython's compensated sum (a few units in the
-#: last place apart), leaves every answer of a real snapshot unchanged; those two mutants showed nothing and are not here.
+#: is meant to pin; each must be caught.
 MUTANTS: tuple[tuple[str, str, str], ...] = (
     ("search ignores case",
      "sqlLower(row.owner).includes(needle) || sqlLower(row.name).includes(needle) || sqlLower(`${row.owner}/${row.name}`).includes(needle)",
@@ -96,28 +92,11 @@ MUTANTS: tuple[tuple[str, str, str], ...] = (
      "(!present(eco) || row.ecosystem === eco)", "true"),
     ("sort order ignored",
      "const order = sort === null ? null : board.orders[sort];", "const order = null;"),
-    ("not-ranked never truncated",
-     "matching.slice(0, list.max_rows)", "matching.slice(0)"),
     ("not-ranked full list cut at max_rows",
      "const matching = list.rows.filter((entry) => keep(entry.row));\n    const group = (name) => matching.filter(",
      "const matching = list.rows.filter((entry) => keep(entry.row)).slice(0, list.max_rows);\n    const group = (name) => matching.filter("),
     ("repo looked up in the wrong bucket",
      "h = Math.imul(h, 0x85ebca6b) >>> 0;", "h = Math.imul(h, 0x85ebca6d) >>> 0;"),
-    ("custom coverage divided by the measured weight",
-     "const coverage = Math.min(1, sqlRound(cov / totalWeight, base.ratio_decimals));",
-     "const coverage = Math.min(1, sqlRound(cov / (den || totalWeight), base.ratio_decimals));"),
-    ("custom coverage not rounded as the API rounds it",
-     "const coverage = Math.min(1, sqlRound(cov / totalWeight, base.ratio_decimals));",
-     "const coverage = Math.min(1, cov / totalWeight);"),
-    ("custom tier ignores the coverage ceiling",
-     "base.tier_order[Math.min(scoreTier, ceiling)]", "base.tier_order[scoreTier]"),
-    ("custom composite truncated instead of rounded",
-     "return x === null ? null : Number(x.toFixed(n));",
-     "return x === null ? null : Math.trunc(x * 10 ** n) / 10 ** n;"),
-    ("custom ties broken by coverage ascending",
-     "descNullsLast(a.coverage, b.coverage)", "ascNullsLast(a.coverage, b.coverage)"),
-    ("custom tie groups keep singletons",
-     "members.get(v.porchlampDisplay) === 1 ? null : denseRank.get(v.porchlampDisplay)", "denseRank.get(v.porchlampDisplay)"),
 )
 
 @functools.cache
@@ -179,25 +158,23 @@ class Grid:
         self.expected: list[Optional[dict]] = []
         self._later: list[tuple[int, tuple]] = []
 
-    def _answer(self, response) -> dict:
+    def ask(self, path: str, params: Optional[dict] = None) -> dict:
+        """The API's answer to one request, which is not added to the grid."""
         from porchlamp.serve.inprocess import answer_of
 
-        return answer_of(response)
+        return answer_of(self.client.get(path, params=params))
 
-    def get(self, kind: str, fn: str, args: list, path: str, params: Optional[dict] = None) -> dict:
-        present = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
-        answer = self._answer(self.client.get(path, params=present))
-        self.requests.append({"kind": kind, "fn": fn, "args": args})
-        self.expected.append(answer)
+    def get(self, kind: str, fn: str, args: list, path: str) -> dict:
+        answer = self.ask(path)
+        self.expect(kind, fn, args, answer)
         return answer
 
-    def later(self, kind: str, fn: str, args: list, method: str, path: str,
-              params: Optional[dict] = None, body: Any = None) -> None:
+    def later(self, kind: str, fn: str, args: list, path: str, params: Optional[dict] = None) -> None:
         """A request whose answer the grid does not read: :meth:`resolve` answers them all at once."""
         present = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
         self.requests.append({"kind": kind, "fn": fn, "args": args})
         self.expected.append(None)
-        self._later.append((len(self.expected) - 1, (method, path, present or None, body)))
+        self._later.append((len(self.expected) - 1, (path, present or None)))
 
     def resolve(self, workers: Optional[int] = None) -> None:
         """Every :meth:`later` request's answer, from the API on ``workers`` processes (``None``: one per CPU)."""
@@ -214,37 +191,19 @@ class Grid:
         self.requests.append({"kind": kind, "fn": fn, "args": args})
         self.expected.append(expected)
 
-    def post_reproject(self, weights: dict, page: Optional[int], page_size: Optional[int], *, later: bool = False):
-        params = {k: v for k, v in (("page", page), ("page_size", page_size)) if v is not None}
-        options = {k: v for k, v in (("page", page), ("page_size", page_size)) if v is not None}
-        args = [weights, options] if options else [weights]
-        if later:
-            self.later("reproject", "postReproject", args, "POST", "/v1/porchlamp/reproject", params, weights)
-            return None
-        answer = self._answer(self.client.post("/v1/porchlamp/reproject", params=params, json=weights))
-        self.requests.append({"kind": "reproject", "fn": "postReproject", "args": args})
-        self.expected.append(answer)
-        return answer
-
 
 def _leaderboard(grid: Grid, params: dict) -> None:
-    grid.later("leaderboard", "fetchLeaderboard", [params], "GET", "/v1/porchlamp/leaderboard", params)
+    grid.later("leaderboard", "fetchLeaderboard", [params], "/v1/porchlamp/leaderboard", params)
 
 
-def _not_ranked(grid: Grid, params: dict) -> dict:
-    return grid.get("not-ranked", "fetchNotRanked", [params], "/v1/porchlamp/not-ranked", params)
-
-
-def _not_ranked_full(grid: Grid, conn: sqlite3.Connection, snapshot_id: str, params: dict, served: dict) -> None:
+def _not_ranked(grid: Grid, conn: sqlite3.Connection, snapshot_id: str, params: dict) -> None:
     """``fetchNotRankedFull`` returns every matching row. The API cuts its answer at ``MAX_LIMIT``: where it did
     not cut, the two answers are identical; where it did, the whole list comes from the store query and the
     classification the endpoint itself runs (the same ones ``export_static`` uses, a black hole's numbers from the
     grid's evidence files), with the API's own counts."""
-    if not served["ok"]:
-        grid.expect("not-ranked-full", "fetchNotRankedFull", [params], served)
-        return
-    if not served["data"]["truncated"]:
-        grid.expect("not-ranked-full", "fetchNotRankedFull", [params], {"ok": True, "data": served["data"]})
+    served = grid.ask("/v1/porchlamp/not-ranked", params)
+    if not served["ok"] or not served["data"]["truncated"]:
+        grid.expect("not-ranked", "fetchNotRankedFull", [params], served)
         return
     from porchlamp.serve import app as serve_app
     from porchlamp.store import queries
@@ -265,19 +224,15 @@ def _not_ranked_full(grid: Grid, conn: sqlite3.Connection, snapshot_id: str, par
         counts = serve_app._black_hole_counts(conn, snapshot_id, record, grid.evidence_files)
         groups[group].append(serve_app._not_ranked_row(record, group=group, reason=reason, counts=counts).model_dump(mode="json"))
     grid.expect(
-        "not-ranked-full", "fetchNotRankedFull", [params],
+        "not-ranked", "fetchNotRankedFull", [params],
         {"ok": True, "data": {**groups, "counts": served["data"]["counts"], "truncated": False}},
     )
 
 
 def _repo(grid: Grid, owner: str, name: str) -> None:
     path = f"/v1/porchlamp/repos/{quote(owner, safe='')}/{quote(name, safe='')}"
-    grid.later("repo", "fetchRepoDetail", [owner, name], "GET", path)
-    grid.later("evidence", "fetchEvidence", [owner, name], "GET", f"{path}/evidence")
-
-
-def _weights(pillars: tuple[str, ...], values: list[float]) -> dict:
-    return {f"weight_{p}": v for p, v in zip(pillars, values)}
+    grid.later("repo", "fetchRepoDetail", [owner, name], path)
+    grid.later("evidence", "fetchEvidence", [owner, name], f"{path}/evidence")
 
 
 def build_grid(
@@ -290,9 +245,7 @@ def build_grid(
     sort_keys = _export_static().sort_keys
 
     grid = Grid(db, evidence_files)
-    pillars = constants.PILLAR_NAMES
     snapshot = grid.get("snapshot", "fetchSnapshot", [], "/v1/porchlamp/snapshot")["data"]
-    grid.get("matrix", "fetchMatrix", [], "/v1/porchlamp/matrix")
     grid.get("methodology", "fetchMethodology", [], "/v1/porchlamp/methodology")
     personas = sorted(snapshot["persona_visible_counts"])
 
@@ -309,7 +262,7 @@ def build_grid(
     eco_b = ecosystems[-1] if ecosystems else "none"
     filters = [(None, None), (eco_a, None), (None, "rust"), (eco_b, "a"), (None, "zzz-no-such-repo"), (None, "Go")]
     pages = [(None, None), (2, 50), (1, 1000), (3, 500)]
-    sorts = [None] + list(sort_keys(pillars))
+    sorts = [None] + list(sort_keys(constants.PILLAR_NAMES))
     if quick:
         filters, pages = filters[:4], pages[:3]
     for persona in personas:
@@ -321,18 +274,16 @@ def build_grid(
     for bad in ({"persona": "nope"}, {"sort": "stars"}, {"sort": "-nope", "persona": "nope"},
                 {"page": 0}, {"page_size": 1001}, {"page_size": 0}):
         _leaderboard(grid, bad)
-    # the Compare screen's own two calls (app.js searchCompare/loadCompareRepo):
-    _leaderboard(grid, {"q": "a", "page_size": 20})
-    _leaderboard(grid, {"q": f"{repos[0][0]}/{repos[0][1]}" if repos else "x", "page_size": 1000})
+    # a search for one project by its whole name:
+    _leaderboard(grid, {"q": f"{repos[0][0]}/{repos[0][1]}" if repos else "x"})
 
     queries = [None, "a", "rust", "zzz", "e", "Go"]
     for persona in personas:
         for eco in [None] + ecosystems:
             for q in queries[: 3 if quick else None]:
                 nr_params = {k: v for k, v in (("persona", persona), ("eco", eco), ("q", q)) if v is not None}
-                _not_ranked_full(grid, conn, sid, nr_params, _not_ranked(grid, nr_params))
-    nope = {"persona": "nope"}
-    _not_ranked_full(grid, conn, sid, nope, _not_ranked(grid, nope))
+                _not_ranked(grid, conn, sid, nr_params)
+    _not_ranked(grid, conn, sid, {"persona": "nope"})
     conn.close()
 
     sample = repos if not quick else rng.sample(repos, min(len(repos), 150))
@@ -345,32 +296,6 @@ def build_grid(
     for owner, name in unknown:
         _repo(grid, owner, name)
 
-    presets = [[constants.PERSONA_PRESETS[p][q] for q in pillars] for p in sorted(constants.PERSONA_PRESETS)]
-    one_hot = [[1.0 if i == j else 0.0 for i in range(len(pillars))] for j in range(len(pillars))]
-    #: Terms that add up to 1.0000000000000002 left to right but to exactly 1.0 compensated: for a repo measured in
-    #: full on every pillar, the coverage is 1.0 only if it is clamped (the API refuses a coverage over 1).
-    over_one = [0.25, 0.05, 0.55, 0.05, 0.1]
-    vectors = presets + one_hot + [[0.2] * len(pillars), over_one]
-    for _ in range(12 if quick else 60):
-        raw = [rng.random() ** 2 for _ in pillars]
-        if rng.random() < 0.3:  # some pillars weighted out entirely
-            raw[rng.randrange(len(raw))] = 0.0
-        total = sum(raw)
-        vectors.append([x / total for x in raw])
-    for values in vectors:
-        weights = _weights(pillars, values)
-        grid.post_reproject(weights, None, None, later=True)  # what the UI sends: page 1 of the default size
-        full = grid.post_reproject(weights, 1, 1000)
-        total = full["data"]["total"] if full["ok"] else 0
-        for page in range(2, total // 1000 + 3):  # every page, and one past the end
-            grid.post_reproject(weights, page, 1000, later=True)
-    for values in ([0.2, 0.2, 0.2, 0.2, 0.1], [-0.1, 0.4, 0.3, 0.2, 0.2]):
-        grid.post_reproject(_weights(pillars, values), None, None, later=True)
-    missing = _weights(pillars, [0.25, 0.25, 0.2, 0.15, 0.15])
-    missing.pop(f"weight_{pillars[-1]}")
-    grid.post_reproject(missing, None, None, later=True)
-    extra = _weights(pillars, [0.25, 0.25, 0.2, 0.15, 0.15]) | {"weight_stars": 0.0}
-    grid.post_reproject(extra, None, None, later=True)
     grid.resolve(workers)
     return grid
 
@@ -417,6 +342,16 @@ def compare(grid: Grid, bad: dict[int, str]) -> dict[str, list[str]]:
     return found
 
 
+def _matrix_file(grid: Grid, site: Path) -> Optional[str]:
+    """Where ``matrix.json`` differs from the API's ``/matrix``, or ``None``. The site publishes the file (``llms.txt``
+    names it) and no page of it reads it, so it is compared here and not through ``api.js``."""
+    snapshot_id = grid.ask("/v1/porchlamp/snapshot")["data"]["snapshot_id"]
+    path = site / "data" / snapshot_id / "matrix.json"
+    if not path.is_file():
+        return "the file is missing"
+    return differs(grid.ask("/v1/porchlamp/matrix")["data"], json.loads(path.read_text(encoding="utf-8")))
+
+
 def verify(
     db: Path, site: Path, *, quick: bool = False, mutants: bool = True, evidence_files: Any = None, log=print,
     workers: Optional[int] = 1,
@@ -436,6 +371,7 @@ def verify(
         source.close()
         target.close()
         grid = build_grid(copy, quick=quick, evidence_files=evidence_files, workers=workers)
+        matrix = _matrix_file(grid, site)
     kinds: dict[str, int] = {}
     for request in grid.requests:
         kinds[request["kind"]] = kinds.get(request["kind"], 0) + 1
@@ -447,8 +383,10 @@ def verify(
         digests = Path(tmp) / "digests.json"
         baseline = mismatching(grid, run_static(node, site, grid.requests, digests_out=digests))
         mismatches = compare(grid, baseline)
+        if matrix:
+            mismatches["matrix.json"] = [matrix]
         for kind, items in sorted(mismatches.items()):
-            log(f"MISMATCH {kind}: {len(items)} of {kinds[kind]}")
+            log(f"MISMATCH {kind}: {len(items)} of {kinds.get(kind, 1)}")
             for item in items[:5]:
                 log(f"  {item}")
         if not mismatches:
@@ -1456,6 +1394,8 @@ def _page_kinds(site: Path, snapshot_id: str) -> dict[str, dict]:
         rel = f"{route['path'].strip('/')}/index.html".lstrip("/") if route["shell"] else None
         if rel and (route["id"] not in export_static.VIEWS_WRITTEN_ELSEWHERE or (site / rel).is_file()):
             pages[rel] = {"view": route["id"], "kind": "app"}
+    for address in export_static.retired_paths().values():  # a view the site no longer has: the app sends its reader on
+        pages[f"{address.strip('/')}/index.html"] = {"view": "notfound", "kind": "app", "canonical": "/"}
     frozen = f"black-holes/{snapshot_id}/index.html"
     if (site / frozen).is_file():
         pages[frozen] = {"view": "report", "kind": "page"}
@@ -1542,6 +1482,8 @@ def verify_chrome(db: Path, site: Path, *, log=print) -> dict:
         ledger.equal(f"{rel} scripts", [m.group(1) for m in scripts if m], list(rp.PAGE_SCRIPTS[page["kind"]]))
         inline = [attrs for attrs, m in zip(_SCRIPT_TAG.findall(text), scripts) if not m and 'type="application/ld+json"' not in attrs]
         ledger.equal(f"{rel} inline scripts", inline, [])
+        if "canonical" in page:
+            ledger.equal(f"{rel} canonical", re.findall(r'<link rel="canonical" href="([^"]*)"', text), [SITE_ORIGIN + page["canonical"]])
     log(
         f"verify: page chrome: {sum(counts.values())} pages ("
         + ", ".join(f"{kind} {n}" for kind, n in sorted(counts.items()))
@@ -2150,7 +2092,7 @@ def _verify_stub(
         ledger.errors.append(f"{rel}: no element with id {missing!r}")
     bucket = _export_static().bucket_of(owner, name)
     for link in (
-        "/", f"https://github.com/{quote(owner, safe='')}/{quote(name, safe='')}", f"/compare/?cmp={quote(key, safe='')}",
+        "/", f"https://github.com/{quote(owner, safe='')}/{quote(name, safe='')}",
         f"/data/{sid}/repos/{bucket}.json", "/methodology/", context["issue_base"] + quote(context["issue_prefix"] + key, safe="!*'()"),
     ):
         ledger.equal(f"{rel} links to {link}", link in page.links, True)
@@ -2427,11 +2369,11 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
         if not repo_delta:
             ledger.equal(f"{who} has no changes section", "changes" in page.ids, False)
 
-        # the links: home, GitHub, Compare, the ecosystem's page, the record's file, the methodology, the issue form, and
-        # the similar projects' pages under their names
+        # the links: home, GitHub, the ecosystem's page, the record's file, the methodology, the issue form, and the
+        # similar projects' pages under their names
         bucket = export_static.bucket_of(owner, name)
         for link in (
-            "/", f"https://github.com/{quote(owner, safe='')}/{quote(name, safe='')}", f"/compare/?cmp={quote(key, safe='')}",
+            "/", f"https://github.com/{quote(owner, safe='')}/{quote(name, safe='')}",
             f"/{ECOSYSTEM_PAGE_SLUGS[detail['ecosystem']]}/", f"/data/{sid}/repos/{bucket}.json", "/methodology/",
             issue_base + quote(issue_prefix + key, safe="!*'()"),
         ):

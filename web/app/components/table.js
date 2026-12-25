@@ -17,19 +17,6 @@ export { escapeHtml };
 
 export const PILLAR_ORDER = ["responsiveness", "criticality", "governance", "rigor", "accessibility"];
 
-/** Columns Screen A allows sorting on (U-3: vanity columns never sortable). */
-export const SORTABLE_COLUMNS = new Set([
-  "rank",
-  "porchlamp",
-  "coverage",
-  "tier",
-  "p_responsiveness",
-  "p_criticality",
-  "p_governance",
-  "p_rigor",
-  "p_accessibility",
-]);
-
 /**
  * The sort-encoding contract (documented here, in copy.js, and in
  * scripts/serve_ui_fixtures.py's module docstring — all three MUST

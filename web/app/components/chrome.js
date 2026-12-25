@@ -125,14 +125,14 @@ export const THEME_TOGGLE_ICONS_SVG =
   `<path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"/>` +
   `</svg>`;
 
-export function renderHeader({ snapshot = null, controls = "", search = true } = {}) {
+export function renderHeader({ snapshot = null, controls = "" } = {}) {
   const home = escapeHtml(routePath("ranked"));
   return (
     `<a class="brand-link" href="${home}" aria-label="${escapeHtml(copy.BRAND_NAME)}">${renderBrand()}</a>` +
     renderChip(snapshot ? { kind: "ok", snapshot } : { kind: "loading" }) +
     `<div class="header-controls">` +
     controls +
-    `<form class="header-filter-group" data-header-search-group="true" role="search" action="${home}" method="get"${hidden(search)}>` +
+    `<form class="header-filter-group" data-header-search-group="true" role="search" action="${home}" method="get">` +
     `<input class="control" type="search" name="q" data-search-input="true" placeholder="${escapeHtml(copy.SEARCH_PLACEHOLDER)}" aria-label="${escapeHtml(copy.SEARCH_LABEL)}">` +
     `</form>` +
     `<button type="button" class="icon-button theme-toggle" data-theme-toggle="true" aria-label="${escapeHtml(copy.THEME_TOGGLE_LABEL)}" title="${escapeHtml(copy.THEME_TOGGLE_LABEL)}">${THEME_TOGGLE_ICONS_SVG}</button>` +
@@ -142,7 +142,7 @@ export function renderHeader({ snapshot = null, controls = "", search = true } =
 
 /** The header of a page of the app showing `view`; with `state`, its selects show the state's lens and ecosystem. */
 export function renderAppHeader(view, snapshot = null, state = null) {
-  return renderHeader({ snapshot, controls: renderHeaderFilters(view, state), search: headerControlsFor(view).search });
+  return renderHeader({ snapshot, controls: renderHeaderFilters(view, state) });
 }
 
 /** The markup inside the footer's four snapshot fields (keyed as their `data-footer-*` attributes). */
