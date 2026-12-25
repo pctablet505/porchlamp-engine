@@ -802,10 +802,10 @@ def test_ui_ux_audit_css_and_project_parity_invariants():
     assert "min-height: var(--header-height)" in components_css
     # DEF-07: a long name wraps anywhere
     assert "overflow-wrap: anywhere" in views_css
-    # The phone's card list windows by a fixed pitch: a card's CSS height and margin add up to it, or the cards
-    # drift and jump while scrolling.
+    # The phone's card list windows by one pitch (cardPitch): at the usual text size a card's least height and margin
+    # add up to it, or the cards drift and jump while scrolling. Larger text makes every card taller alike.
     card = re.search(r"\n\.leaderboard-card \{(.*?)\n\}", components_css, re.DOTALL).group(1)
-    height = int(re.search(r"\n  height: (\d+)px;", card).group(1))
+    height = int(re.search(r"\n  min-height: (\d+)px;", card).group(1))
     margin = int(re.search(r"\n  margin-bottom: (\d+)px;", card).group(1))
     table_js = (ROOT / "web" / "app" / "components" / "table.js").read_text(encoding="utf-8")
     pitch = int(re.search(r"export const CARD_HEIGHT_PX = (\d+);", table_js).group(1))
