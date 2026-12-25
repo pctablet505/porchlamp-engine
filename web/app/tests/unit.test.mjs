@@ -5304,6 +5304,10 @@ test("search: the projects left out that match are shown with their answer or wh
   // Nothing ranked matches: the message that nothing is listed shows only when nothing at all was found.
   assert.equal(shown("langgraph", []).empty, false);
   assert.deepEqual(shown("zzz", []), { below: null, cards: [], html: "", empty: true });
+  // The list they come from is asked for again after a lost connection, at the reader's next search.
+  const app = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "app.js"), "utf8");
+  const asks = app.match(/function loadNotRankedForTabCount\(state\) \{.*?\n  \}/s)[0];
+  assert.match(asks, /!state\.notRanked && !state\.notRankedLoading\) loadNotRanked\(\);/);
 });
 
 test("tabs: a fastest list counts the projects it lists, not every project in scope", () => {

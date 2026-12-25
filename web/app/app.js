@@ -246,10 +246,11 @@ export function boot(win = window, doc = document) {
   }
 
   /** On a leaderboard list with an ecosystem or a search, the Not ranked tab counts that lens's not-ranked list
-   *  filtered the same way (state.js `notRankedTabCount`): load the list once for the lens. */
+   *  filtered the same way (state.js `notRankedTabCount`), and a search shows its matches: load the list once for the
+   *  lens, and again at the next search when it could not be loaded. */
   function loadNotRankedForTabCount(state) {
     const filtered = Boolean(state.ecosystem || (state.query && state.query.trim()));
-    if (state.tab === "ranked" && filtered && !state.notRanked && !state.notRankedLoading && !state.notRankedError) loadNotRanked();
+    if (state.tab === "ranked" && filtered && !state.notRanked && !state.notRankedLoading) loadNotRanked();
   }
 
   /** Fetches whatever `tab` needs that has not already loaded — called on boot, a primary-nav click, popstate, and the footer "verify" link. Idempotent: never re-fetches data that is already present. */
