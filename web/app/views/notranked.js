@@ -17,9 +17,10 @@
 
 import * as copy from "../copy.js";
 import { fill, hook } from "../components/fill.js";
-import { groupThousands } from "../components/table.js";
-import { projectPath, routePath, routeTitle, routesOfView } from "../routes.js";
-import { TITLE_SITE_SUFFIX, filterNotRankedRows, notRankedReasonRows, notRankedTabCount, reasonListPage } from "../state.js";
+import { groupThousands, handleRepoLinkClick, repoLineHtml } from "../components/table.js";
+import { answeredPercent } from "./project.js";
+import { routePath, routeTitle, routesOfView } from "../routes.js";
+import { TITLE_SITE_SUFFIX, filterNotRankedRows, notRankedReasonRows, notRankedRowReason, notRankedTabCount, reasonListPage } from "../state.js";
 import {
   renderPager,
   renderFilteredEmpty,
@@ -432,20 +433,36 @@ export function adoptNotRankedBoard(root, state, doc) {
   return true;
 }
 
-/** On a search in the ranked list: the not-ranked projects it matches, the exact name first, each with its reason. The
- *  rows are the ones the Not ranked tab counts, so nothing more is loaded. */
+//: How many not-ranked projects a search shows beside the ranked ones; the second tab lists them all.
+const FOUND_UNRANKED_MAX = 5;
+
+/** The answer of a project that is not ranked: the share answered where its pull requests were counted, else why there
+ *  is none (a project only the lens leaves out: the lens's reason). */
+function foundAnswerHtml(row) {
+  if (row.counted) return `<b>${answeredPercent(row.unanswered / row.counted)}</b> ${escapeHtml(copy.CARD_ANSWERED)}`;
+  const name = copy.NOT_RANKED_LIST_NAMES[notRankedRowReason(row)];
+  return escapeHtml(name ? copy.CARD_NO_NUMBER.replace("{reason}", name) : copy.personaGateReason(row.persona_gate_reason));
+}
+
+/** On a search in the ranked list: the not-ranked projects it matches, the exact name first, each with its answer. The
+ *  rows are the ones the second tab counts, so nothing more is loaded; a tap opens the project as a ranked one's does. */
 export function syncFoundUnranked(root, state, doc) {
   const q = (state.query || "").trim().toLowerCase();
   const exact = (row) => (row.name.toLowerCase() === q || `${row.owner}/${row.name}`.toLowerCase() === q ? 0 : 1);
   const found = q ? flattenGroups(state.notRanked, { ecosystem: state.ecosystem, query: q }).map((x) => x.row).sort((a, b) => exact(a) - exact(b)) : [];
-  const html = found.slice(0, 5).map((row) => {
-    const said = row.counted ? `<b>${Math.round(100 * (1 - row.unanswered / row.counted))}%</b> ${copy.CARD_ANSWERED}` : escapeHtml(reasonRowText(row, state.report).split(": ").slice(1).join(": "));
-    return `<div class="leaderboard-card"><div><a href="${escapeHtml(projectPath(row.owner, row.name))}"><span class="repo-owner">${escapeHtml(row.owner)}/</span><span class="repo-name">${escapeHtml(row.name)}</span></a></div><div class="leaderboard-card-replies">${said}</div></div>`;
-  }).join("");
+  const html = found
+    .slice(0, FOUND_UNRANKED_MAX)
+    .map(
+      (row) =>
+        `<div class="leaderboard-card" data-owner="${escapeHtml(row.owner)}" data-name="${escapeHtml(row.name)}" title="${escapeHtml(copy.ROW_OPEN_HINT)}">` +
+        `<div>${repoLineHtml(row)}</div><div class="leaderboard-card-replies">${foundAnswerHtml(row)}</div></div>`
+    )
+    .join("");
   let box = root.querySelector("[data-found-unranked]");
   if (!box && html) {
     box = doc.createElement("div");
     box.setAttribute("data-found-unranked", "true");
+    box.addEventListener("click", handleRepoLinkClick);
   }
   // Above the ranking only when one of them is the very project that was typed and no ranked one is; below it otherwise.
   const list = root.querySelector(".leaderboard-cards, .leaderboard-table");

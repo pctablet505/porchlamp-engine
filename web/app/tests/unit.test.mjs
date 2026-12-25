@@ -1064,9 +1064,9 @@ test("leaderboard: personaVisibleCount follows the lens, not the balanced rated 
 
 test("leaderboard: the Ranked tab count matches what the table actually pages", () => {
   const html = renderTabs("ranked", L3GP_COUNTS, personaVisibleCount(L3GP_COUNTS, L3GP_SNAPSHOT, "ai_assisted"));
-  assert.match(html, /Ranked <span class="count">303<\/span>/);
-  // Not-ranked is persona-independent (gate reasons are persona-free).
-  assert.match(html, /Not ranked <span class="count">5661<\/span>/);
+  assert.match(html, /In this list <span class="count">303<\/span>/);
+  // The other tab is persona-independent (gate reasons are persona-free).
+  assert.match(html, /Left out, and why <span class="count">5661<\/span>/);
 });
 
 test("leaderboard: personaDelta reports BOTH directions, not just hidden", () => {
@@ -1124,13 +1124,9 @@ test("leaderboard: the corpus meter survives a zero total without dividing by ze
 });
 
 test("table: every column header carries data-col so th and td can be targeted together", () => {
-  const html = renderColumnHeader("-porchlamp", false);
-  for (const key of ["rank", "repository", "porchlamp", "coverage", "tier", "quadrant", "pillars", "suspicion", "stars"]) {
-    assert.match(html, new RegExp(`data-col="${key}"`), `missing data-col="${key}"`);
-  }
-  // the persona-only delta column appears only with the flag on
-  assert.doesNotMatch(html, /data-col="delta"/);
-  assert.match(renderColumnHeader("-porchlamp", true), /data-col="delta"/);
+  const html = renderColumnHeader("answered");
+  assert.deepEqual([...html.matchAll(/data-col="([^"]+)"/g)].map((m) => m[1]), ["repository", "answered", "first_reply"]);
+  assert.deepEqual(rowCells(HOME_ROWS[0], {}).cells.map((c) => c.key), ["repository", "answered", "first_reply"], "a cell for each");
 });
 
 // --------------------------------------------------------------------- //
@@ -1394,14 +1390,6 @@ test("hasAuditedStars: the Audited stars column shows only when a row on screen 
   assert.equal(copy.hasAuditedStars([{ stars_audited: 16282 }]), true);
 });
 
-test("the stars-unaudited class hides the column's header and cells together", () => {
-  const css = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "styles", "components.css"), "utf8");
-  const rule = css.match(/\.stars-unaudited \[data-col="stars"\],\s*\.stars-unaudited \[data-cell="stars"\]\s*\{\s*display:\s*none;/);
-  assert.ok(rule, "rule must cover both th[data-col] and td[data-cell]");
-  const header = renderColumnHeader("rank", false);
-  assert.match(header, /<th data-col="stars"/, "the header cell carries the hook the rule targets");
-});
-
 test("index.html carries absolute link-preview tags and the preview image exists", () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const html = readFileSync(path.join(here, "..", "index.html"), "utf8");
@@ -1427,7 +1415,7 @@ test("index.html carries absolute link-preview tags and the preview image exists
   assert.equal(png.readUInt32BE(20), 630, "og:image:height matches the file");
 });
 
-test('SEO: "Porchlamp" leads the title, description and the leaderboard heading', () => {
+test('SEO: "Porchlamp" leads the title and the description, and the home has one heading, the question its rows answer', () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const html = readFileSync(path.join(here, "..", "index.html"), "utf8");
   const title = html.match(/<title>([^<]*)<\/title>/)[1];
@@ -1436,9 +1424,12 @@ test('SEO: "Porchlamp" leads the title, description and the leaderboard heading'
   assert.ok(title.length <= 65, `title is ${title.length} chars, search results cut it near 60`);
   assert.match(description, /^Porchlamp measures /);
   assert.ok(description.length <= 160, `description is ${description.length} chars`);
-  assert.equal(copy.LEADERBOARD_HEADING, "Porchlamp rankings");
-  const view = readFileSync(path.join(here, "..", "views", "leaderboard.js"), "utf8");
-  assert.match(view, /id="leaderboard-heading"[^`]*\$\{escapeHtml\(copy\.LEADERBOARD_HEADING\)\}/);
+  for (const drawn of [renderShell(homeState(), { isMobile: true }), renderPrerenderedBoard(homeState())]) {
+    assert.deepEqual([...drawn.matchAll(/<h1([^>]*)>([^<]*)<\/h1>/g)].map((m) => [m[1], m[2]]), [
+      [' id="leaderboard-heading" class="view-heading"', "Will they answer your pull request?"],
+    ]);
+    assert.match(drawn, /<section aria-labelledby="leaderboard-heading"/);
+  }
 });
 
 test("SEO: static canonical, root robots.txt on the site's own domain, canonical-only sitemap, lean head and Search Console verification", () => {
@@ -1751,15 +1742,6 @@ test("maintainer badge: the drawer shows the balanced badge at the end of Compos
   assert.equal(renderMaintainerBadge(FLAT_GATED_DETAIL, SITE_BASE), "");
 });
 
-test("table: renderColumnHeader renders interactive sort buttons for all 5 pillars", () => {
-  const html = renderColumnHeader("-p_rigor", false);
-  for (const p of ["responsiveness", "criticality", "governance", "rigor", "accessibility"]) {
-    assert.ok(html.includes(`data-sort-field="p_${p}"`), `missing pillar sort button for p_${p}`);
-    assert.ok(html.includes(escapeHtml(copy.pillarSortTooltip(p))), `missing tooltip for ${p}`);
-  }
-  assert.match(html, /class="pillar-sort-btn is-active"[^>]*data-sort-field="p_rigor"[^>]*aria-sort="ascending"/);
-});
-
 test("notranked: flattenGroups filters by ecosystem and search query", () => {
   const fixture = {
     gated: [
@@ -1860,7 +1842,7 @@ function occurrences(html, needle) {
   return html.split(needle).length - 1;
 }
 
-test("pager: Ranked puts a pager above and one below the list, and only the top one has the page-size select", () => {
+test("pager: the list has one pager, below its rows, and nothing between the tabs and the first row", () => {
   const state = {
     ...defaultState(),
     tab: "ranked",
@@ -1869,14 +1851,12 @@ test("pager: Ranked puts a pager above and one below the list, and only the top 
     leaderboard: { rows: [{ owner: "a", name: "b" }], total: 100, counts: PAGER_COUNTS },
   };
   const html = leaderboardRenderShell(state, { isMobile: false });
-  assert.equal(occurrences(html, 'class="pager'), 2, "two pagers");
-  assert.equal(occurrences(html, "data-pager-next"), 2, "both have a next button");
-  assert.equal(occurrences(html, "data-pager-size-select"), 1, "one page-size select");
-  assert.ok(html.indexOf("data-pager-next") < html.indexOf("<table"), "the first pager is above the table");
-  assert.ok(html.lastIndexOf("data-pager-next") > html.indexOf("</table>"), "the second pager is below the table");
   const cards = leaderboardRenderShell(state, { isMobile: true });
-  assert.equal(occurrences(cards, "data-pager-next"), 2, "the card list has both pagers too");
-  assert.ok(cards.lastIndexOf("data-pager-next") > cards.indexOf("data-leaderboard-cards"), "the second is below the cards");
+  for (const [drawn, list] of [[html, "<table"], [cards, "data-leaderboard-cards"]]) {
+    assert.equal(occurrences(drawn, 'class="pager'), 1, "one pager");
+    assert.ok(drawn.indexOf("data-pager-next") > drawn.indexOf(list), "below the rows");
+    assert.ok(!/<(select|button|input)\b/.test(drawn.slice(0, drawn.indexOf(list)).replace(/<div class="error-banner".*?<\/div>/, "")), "no control above them");
+  }
 });
 
 test("pager: Not ranked puts a pager above and one below the list", () => {
@@ -2106,28 +2086,6 @@ test("copy.formatParameterValue: rounds long floats to 4 decimals without traili
   assert.equal(copy.formatParameterValue("permissive"), "permissive");
 });
 
-test("copy.sortedAnnouncement: includes both column label and sort direction", () => {
-  assert.equal(copy.sortedAnnouncement("Score", "descending"), "Sorted by Score (descending).");
-  assert.equal(copy.sortedAnnouncement("Rank", "ascending"), "Sorted by Rank (ascending).");
-  assert.equal(copy.sortedAnnouncement("Score"), "Sorted by Score.");
-});
-
-test("table.sortColumnLabel: maps raw sort field IDs to human-readable column names", () => {
-  assert.equal(sortColumnLabel("rank"), "Rank");
-  assert.equal(sortColumnLabel("-porchlamp"), "Score");
-  assert.equal(sortColumnLabel("p_responsiveness"), "Responsiveness");
-  assert.equal(sortColumnLabel("-p_rigor"), "Rigor");
-});
-
-test("table.renderColumnHeader: includes visual sort arrow indicator and is-active class on the active sort column", () => {
-  const html = renderColumnHeader("-porchlamp", false);
-  assert.ok(html.includes('data-sort-field="porchlamp"'), "porchlamp header exists");
-  assert.ok(html.includes('class="sort-arrow"'), "visual sort arrow rendered");
-  assert.ok(html.includes("↑"), "-porchlamp is ascending, so ↑ arrow renders");
-  const defaultHtml = renderColumnHeader("porchlamp", false);
-  assert.ok(defaultHtml.includes("↓"), "porchlamp is descending (best-first), so ↓ arrow renders");
-});
-
 test("table.createRowElement and createCardElement: honor opts.selected on initial creation", () => {
   const fakeDoc = {
     createElement(tag) {
@@ -2182,13 +2140,6 @@ test("state.reduce SET_TAB: isolates rankedPage/rankedSort from Configure and Ma
   s = reduce(s, { type: "SET_TAB", tab: "ranked" });
   assert.equal(s.page, 3);
   assert.equal(s.sort, "-porchlamp");
-});
-
-test("leaderboard.renderMobileSortBar: renders mobile sort select and direction toggle", () => {
-  const html = renderMobileSortBar("porchlamp");
-  assert.ok(html.includes("data-mobile-sort-select"));
-  assert.ok(html.includes("data-mobile-sort-dir"));
-  assert.ok(html.includes("↓"));
 });
 
 test("drawer.classifyKindForLens: classifies eligible=false with 'unrated: ...' gate_reason as unrated", () => {
@@ -2729,21 +2680,6 @@ test("compare: empty and partial states render quick-start presets and suggestio
 // ---- E2: links to the static report and methodology pages (S2) ---------------------------------
 
 import { renderShell, fillFromReport } from "../views/leaderboard.js";
-
-test("leaderboard: one visible findings line under the header links to the static report with a real href from the site root", () => {
-  // The numbers come from report.json (fillFromReport); the verifier reads them back by their hooks.
-  const html = renderShell({ ...defaultState(), report: REPORT_EXAMPLE, leaderboardLoading: true, leaderboard: null });
-  assert.ok(html.includes(fillFromReport(copy.FINDINGS_LINE, REPORT_EXAMPLE)), "the line is on the page");
-  assert.ok(html.includes("In most open source projects we measured, one person gives most of the first answers."), "the line is the current report's finding");
-  assert.ok(!/1 in /.test(html.slice(html.indexOf("data-findings-line"), html.indexOf("</p>", html.indexOf("data-findings-line")))), "not the old black-holes share");
-  assert.match(html, /<a href="\/first-pull-requests\/"[^>]*>Read the report<\/a>/);
-  assert.ok(!html.includes('href="/black-holes/"'), "nothing on the home links the old report");
-  assert.ok(
-    html.indexOf("data-onboarding-banner") < html.indexOf("data-findings-line"),
-    "the line sits under the onboarding banner"
-  );
-  assert.ok(html.indexOf("data-findings-line") < html.indexOf("data-primary-tab") || !html.includes("data-primary-tab"));
-});
 
 test("footer: one methodology link, the report, the data, the code and the guide for contributors, real links", () => {
   const footer = renderFooter({ kind: "ok", snapshot: { snapshot_id: "2026-10-17", benchmark_version: "2.0.0", constants_hash: "a".repeat(64), manifest_root: "b".repeat(64) } });
@@ -3609,7 +3545,7 @@ const PROJECT_STEMS = ["vllm-project__vllm", "keras-team__keras", "3b1b__manim"]
 const PROJECT_RECORDS = Object.fromEntries(PROJECT_STEMS.map((stem) => [stem, projectRecord(stem)]));
 const projectHtml = (rec, mode, extra = {}) => renderProject(rec, { mode, recordFile: rec.recordFile, ...extra });
 
-test("project page: a project that is not ranked says so in its lede, prints its reason and no answer, key facts or rating", () => {
+test("project page: a project that is not ranked says so in its lede and gives its reason in the open, with no answer, key facts or rating", () => {
   const base = PROJECT_RECORDS["keras-team__keras"];
   const notRanked = {
     ...base,
@@ -3621,7 +3557,8 @@ test("project page: a project that is not ranked says so in its lede, prints its
   const page = projectHtml(notRanked, "page");
   const date = dayText(base.detail.snapshot_id);
   assert.ok(page.includes(`<p class="project-lede">Not ranked in the Porchlamp snapshot of <span data-v="detail.snapshot_date">${date}</span>.</p>`));
-  assert.ok(page.includes(`<p class="gate-banner project-gate">${escapeHtml(copy.gateReasonText("archived"))}</p>`));
+  const banner = page.indexOf(`<p class="gate-banner project-gate">${escapeHtml(copy.gateReasonText("archived"))}</p>`);
+  assert.ok(banner > 0 && banner < page.indexOf("<details"), "the reason stands before the fold, not in it");
   assert.ok(!page.includes("project-answer") && !page.includes("key-facts-card") && !page.includes("What happens to a stranger"));
   const ranked = projectHtml(base, "page");
   assert.ok(ranked.includes(escapeHtml(copy.PROJECT_LEDE.split("{date}")[0])), "a ranked project keeps its lede");
@@ -3728,10 +3665,6 @@ function expectedProjectHooks(rec, mode) {
     const reply = param("ttfhr_hours");
     const ghost = param("gr14_ghost_rate");
     if (reply && !reply.unmeasured_reason) add("facts.reply_time", expectedReply(reply.value));
-    if (rec.answer && reply && !reply.unmeasured_reason) {
-      add("number.reply_time", reply.value < 48 ? expectedReply(reply.value) : `${testDays(reply.value)} days`);
-      add("number.count", groupDigits(reply.n));
-    }
     if (ghost && !ghost.unmeasured_reason) add("facts.no_reply_share", wholePercent(ghost.value));
     const first = rec.standings && rec.standings.first_timer;
     if (first && first.rank != null) {
@@ -3741,6 +3674,20 @@ function expectedProjectHooks(rec, mode) {
     const windowRow = [reply, ghost].find((r) => r && !r.unmeasured_reason && r.window_start);
     if (windowRow) add(`evidence.${windowRow.param_id}.window`, spanText(windowRow.window_start, windowRow.window_end));
     add("cite.year", d.snapshot_id.slice(0, 4));
+  }
+  // the number block: the share answered, from the evidence, or from the counts an unanswered project was left out on
+  const measured = (row) => row && !row.unmeasured_reason;
+  const [unanswered, wait, fresh] = [param("gr14_ghost_rate"), param("ttfhr_hours"), param("mr_first_rate")];
+  const bh = d.black_hole_evidence;
+  const share = measured(unanswered) ? unanswered : !unanswered && bh ? { value: bh.unanswered_share, n: bh.population_n } : null;
+  if (share) {
+    add("number.answered", `${100 - parseInt(wholePercent(share.value), 10)}%`);
+    add("number.count", groupDigits(share.n));
+    if (measured(wait)) add("number.reply_time", wait.value < 48 ? expectedReply(wait.value) : `${testDays(wait.value)} days`);
+    if (measured(fresh) && fresh.n >= 10) {
+      add("number.newcomers_merged", groupDigits(Math.round(fresh.value * fresh.n)));
+      add("number.newcomers_closed", groupDigits(fresh.n - Math.round(fresh.value * fresh.n)));
+    }
   }
   for (const p of ["responsiveness", "criticality", "governance", "rigor", "accessibility"]) {
     if (!["responsiveness", "criticality", "governance", "rigor", "accessibility"].some((q) => d[`p_${q}`] != null)) break;
@@ -3853,7 +3800,7 @@ for (const mode of ["page", "panel"]) {
   });
 }
 
-test("project: the page has one h1 and no skipped heading level, and no <details>; the panel has no h1", () => {
+test("project: the page has one h1, no skipped heading level and one closed fold after the answer; the panel has no h1 and no fold", () => {
   for (const stem of PROJECT_STEMS) {
     const levels = (mode) => [...projectHtml(PROJECT_RECORDS[stem], mode).matchAll(/<h([1-6])[\s>]/g)].map((m) => Number(m[1]));
     const page = levels("page");
@@ -3864,7 +3811,12 @@ test("project: the page has one h1 and no skipped heading level, and no <details
     assert.ok(!panel.includes(1), `${stem}: the panel draws no h1`);
     assert.equal(panel[0], 2, "the panel's title is an h2");
     panel.forEach((l, i) => { if (i) assert.ok(l <= panel[i - 1] + 1, `${stem}: panel h${l} after h${panel[i - 1]}`); });
-    for (const mode of ["page", "panel"]) assert.ok(!/<details/.test(projectHtml(PROJECT_RECORDS[stem], mode)), `${stem}: no <details> in ${mode} mode`);
+    assert.ok(!/<details/.test(projectHtml(PROJECT_RECORDS[stem], "panel")), `${stem}: no fold in the panel`);
+    const whole = projectHtml(PROJECT_RECORDS[stem], "page");
+    assert.deepEqual(whole.match(/<details[^>]*>/g), ['<details class="project-more">'], `${stem}: one fold, closed`);
+    const [open] = whole.split("<details");
+    assert.ok(open.includes('id="first-reply"') && open.includes("project-lede"), `${stem}: the number and its date are not folded`);
+    assert.ok(!/<h2|<table/.test(open), `${stem}: every section is`);
   }
   const panelHtml = projectHtml(PROJECT_RECORDS["keras-team__keras"], "panel");
   assert.ok(panelHtml.includes('<h2 id="drawer-title" class="project-title">'), "the dialog names itself by this title");
@@ -3926,7 +3878,7 @@ test("project: the key facts are a table of row headers with the rows AI-04 list
   const html = projectHtml(PROJECT_RECORDS["keras-team__keras"], "page");
   const table = html.match(/<table class="project-table key-facts" id="key-facts">[\s\S]*?<\/table>/)[0];
   const heads = [...table.matchAll(/<th scope="row">([^<]*)<\/th>/g)].map((m) => m[1]);
-  assert.deepEqual(heads, ["Rank", "Score", "Tier", "Median first reply", "14-day no-reply share", "First-timer rank", "Ecosystem", "Window"]);
+  assert.deepEqual(heads, ["Rank", "Score", "Tier", "Median first reply", "14-day no-reply share", "First-timer rank", "Language", "Window"]);
   assert.ok(table.includes("<caption>Key facts</caption>"));
   assert.ok(table.includes(">Python<"), "the ecosystem is its plain name");
   assert.ok(html.indexOf('id="answer"') < html.indexOf('id="key-facts"') && html.indexOf('id="key-facts"') < html.indexOf('id="rating"'), "answer, key facts, composite");
@@ -3960,19 +3912,45 @@ test("project: each unit of the parameter table, below and above one million dow
   assert.equal(f("ttfhr_hours", null), copy.MISSING_VALUE);
 });
 
-test("project: the first-reply number stands on a ranked project, and only with a measured reply", () => {
+test("project: the first number is the share answered of every counted pull request, never the wait of the answered ones", () => {
   const rec = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
-  assert.ok(rec.answer, "the fixture is a ranked project");
-  const reply = rec.evidence.find((row) => row.param_id === "ttfhr_hours");
-  assert.ok(reply && !reply.unmeasured_reason, "with a measured reply");
-  const html = projectHtml(rec, "page");
-  assert.ok(html.includes('id="first-reply"'));
-  assert.ok(html.includes(`<span data-v="number.reply_time">${replyTimeShort(reply.value)}</span>`));
-  assert.ok(html.indexOf('id="first-reply"') < html.indexOf('id="answer"'), "it comes before the sentence");
-  assert.ok(!projectHtml({ ...rec, answer: null }, "page").includes('id="first-reply"'), "not on a project with no answer");
-  const unmeasured = structuredClone(rec);
-  unmeasured.evidence.find((row) => row.param_id === "ttfhr_hours").unmeasured_reason = "collector_failure";
-  assert.ok(!projectHtml(unmeasured, "page").includes('id="first-reply"'), "not without a measured reply");
+  const row = (r, id) => r.evidence.find((e) => e.param_id === id);
+  Object.assign(row(rec, "gr14_ghost_rate"), { value: 0.5989, n: 354, unmeasured_reason: null });
+  Object.assign(row(rec, "ttfhr_hours"), { value: 15.4658, n: 167, unmeasured_reason: null });
+  Object.assign(row(rec, "mr_first_rate"), { value: 0.1961, n: 51, unmeasured_reason: null });
+  const block = (r, mode = "page") => projectHtml(r, mode).match(/<div class="project-number" id="first-reply">.*?<\/div>/)?.[0] ?? null;
+  const lines = (html) => [...html.matchAll(/<p class="project-number-[a-z]+">(.*?)<\/p>/g)].map((m) => decodeAttr(m[1].replace(/<[^>]+>/g, "")));
+  const helm = [
+    "Answered within two weeks",
+    "40%",
+    "of 354 pull requests from outside the project. A person replied, reviewed, merged or closed; bots do not count. When someone answers, it usually takes 15.5 hours.",
+    "Newcomers, people with nothing merged here in the past year: 10 of their pull requests were merged, 41 were closed without a merge.",
+  ];
+  assert.deepEqual(lines(block(rec)), helm);
+  assert.deepEqual(lines(block(rec, "panel")), helm, "the panel says the same");
+  assert.ok(projectHtml(rec, "page").indexOf('id="first-reply"') < projectHtml(rec, "page").indexOf('id="answer"'), "it comes before the sentence");
+  // Without a measured wait, or with too few newcomers to say, only that line goes.
+  const bare = structuredClone(rec);
+  row(bare, "ttfhr_hours").unmeasured_reason = "insufficient_n";
+  row(bare, "mr_first_rate").n = 9;
+  assert.deepEqual(lines(block(bare)), [helm[0], helm[1], helm[2].split(" When someone")[0]]);
+});
+
+test("project: a page without the number says why in its place, and never shows a share of too few", () => {
+  const few = structuredClone(PROJECT_RECORDS["keras-team__keras"]);
+  // chimurai/http-proxy-middleware in December: 7 counted, one unanswered, a raw share the engine withholds
+  Object.assign(few.evidence.find((e) => e.param_id === "gr14_ghost_rate"), { value: 0.142857, n: 7, unmeasured_reason: "insufficient_n" });
+  for (const mode of ["page", "panel"]) {
+    const [block] = projectHtml(few, mode).match(/<div class="project-number" id="first-reply">.*?<\/div>/);
+    assert.deepEqual([...block.matchAll(/<p class="project-number-[a-z]+">([^<]*)<\/p>/g)].map((m) => m[1]), [
+      "Answered within two weeks", "Too few to tell", "Fewer than ten pull requests from outside the project could be counted for this.",
+    ], mode);
+  }
+  // The panel opens before its evidence has loaded: it says nothing yet, not "too few".
+  assert.ok(!projectHtml({ ...few, evidence: undefined }, "panel").includes("Too few to tell"));
+  // An unanswered project's reason is its number; one left out for another reason has the reason in the open instead.
+  const manim = projectHtml(PROJECT_RECORDS["3b1b__manim"], "page").split("<details")[0];
+  assert.ok(manim.includes('data-v="number.answered"') && !manim.includes("gate-banner"));
 });
 
 test("project: the median first reply follows project_pages.reply_time_text, hours under 48 and days with their hours", () => {
@@ -4274,7 +4252,7 @@ const homeState = (extra = {}) => ({
 });
 const DESKTOP = { isMobile: false, scrollTop: 0, height: 900 };
 const PHONE = { isMobile: true, scrollTop: 0, height: 812 };
-const rowOptsAt = (rows, i) => ({ previousRow: i > 0 ? rows[i - 1] : null, showPersonaDelta: false, selected: false });
+const rowOptsAt = (rows, i, ranked = false) => ({ previousRow: i > 0 ? rows[i - 1] : null, showPersonaDelta: false, selected: false, ranked });
 
 /** What app.js patchLeaderboardBody does to the body, for the layout `viewport` draws. */
 function patchHomeBody(main, doc, state, viewport) {
@@ -4292,7 +4270,7 @@ function patchHomeBody(main, doc, state, viewport) {
 
 test("home: the prerendered board is keyed by the default state and holds 20 rows, 20 cards and a spacer pair in each layout", () => {
   const html = renderPrerenderedBoard(homeState());
-  assert.equal(requestSignature(defaultState()), "balanced|||rank|1|20");
+  assert.equal(requestSignature(defaultState()), "balanced|||answered|1|20");
   assert.ok(html.includes(`class="${PRERENDERED_BOARD_CLASS}" data-prerendered-board="${requestSignature(defaultState())}"`), "its key is the default state's");
   assert.equal((html.match(/<tr data-owner=/g) || []).length, 20, "20 rows");
   assert.equal((html.match(/<div data-owner=/g) || []).length, 20, "20 cards");
@@ -4300,18 +4278,20 @@ test("home: the prerendered board is keyed by the default state and holds 20 row
   assert.equal((html.match(/data-key="__spacer-bottom__"/g) || []).length, 2);
   const at = (needle) => html.indexOf(needle);
   assert.ok(
-    at("data-mobile-sort-bar") < at('class="pager"') && at('class="pager"') < at("<table") && at("<table") < at("data-leaderboard-cards") &&
-      at("data-leaderboard-cards") < at("pager-bottom"),
-    "the sort bar, the pager, the table, the cards, the bottom pager"
+    at("<h1") < at('class="tabs"') && at('class="tabs"') < at("<table") && at("<table") < at("data-leaderboard-cards") &&
+      at("data-leaderboard-cards") < at("pager-bottom") && at("pager-bottom") < at("data-home-browse"),
+    "the question, the two tabs, the table, the cards, the pager, the folded lists"
   );
-  assert.ok(html.includes("data-findings-text") && html.includes(fillFromReport(copy.FINDINGS_LINE, REPORT_EXAMPLE)), "the findings line, filled");
+  for (const gone of ["data-onboarding-banner", "data-findings-line", "data-counts-strip", "data-mobile-sort-bar", "tier-pill", "coverage-badge", "sparkbar"]) {
+    assert.ok(!html.includes(gone), `no ${gone} on the home`);
+  }
   assert.throws(() => renderPrerenderedBoard(homeState({ leaderboard: { ...HOME_LEADERBOARD, rows: [] } })), /page of rows/);
 });
 
 test("home: each prerendered row and card is what the DOM builders make for it, attributes in the order they set them", () => {
   const doc = new FakeDocument();
   HOME_ROWS.forEach((row, i) => {
-    const opts = rowOptsAt(HOME_ROWS, i);
+    const opts = rowOptsAt(HOME_ROWS, i, i % 2 === 1);
     const built = createRowElement(doc, row, opts);
     built.dataset.key = `${row.owner}/${row.name}`;
     const drawn = parseHtml(doc, renderRowHtml(row, opts));
@@ -4326,8 +4306,9 @@ test("home: each prerendered row and card is what the DOM builders make for it, 
     card.dataset.key = `${row.owner}/${row.name}`;
     assert.equal(dumpNode(parseHtml(doc, renderCardHtml(row, opts))), dumpNode(card), `card ${row.rank}`);
   });
-  assert.ok(renderRowHtml(HOME_ROWS[3], rowOptsAt(HOME_ROWS, 3)).includes('class="row-tied"'), "a tied row is marked as the builder marks it");
-  assert.ok(renderCardHtml(HOME_ROWS[3], rowOptsAt(HOME_ROWS, 3)).includes('class="leaderboard-card row-tied"'));
+  assert.ok(renderRowHtml(HOME_ROWS[3], rowOptsAt(HOME_ROWS, 3, true)).includes('class="row-tied"'), "a tie in the ranking is marked where the list is in rank order");
+  assert.ok(renderCardHtml(HOME_ROWS[3], rowOptsAt(HOME_ROWS, 3, true)).includes('class="leaderboard-card row-tied"'));
+  assert.ok(!renderCardHtml(HOME_ROWS[3], rowOptsAt(HOME_ROWS, 3)).includes("row-tied"), "and nowhere else");
 });
 
 for (const [name, viewport] of [["desktop", DESKTOP], ["phone", PHONE]]) {
@@ -4390,39 +4371,6 @@ test("home: the ranked page is what the prerender draws, marked for the app", ()
   assert.throws(() => drawPage(frame, { path: "index.html", view: "ranked" }, { snapshot: SNAPSHOT_DOC, report: null, leaderboard: null }), /no leaderboard/);
 });
 
-test("home: the findings line is the current report's finding and links it, and draws only its link without a report", () => {
-  assert.deepEqual([...copy.FINDINGS_LINE.matchAll(/\{([a-z_]+)\}/g)], [], "a sentence with no numbers to fill");
-  const html = renderFindingsLine(REPORT_EXAMPLE);
-  assert.ok(html.includes(`<span data-findings-text="true">${copy.FINDINGS_LINE}</span>`));
-  assert.match(html, /<a href="\/first-pull-requests\/"[^>]*>Read the report<\/a>/);
-  for (const none of [null, undefined, {}]) {
-    const bare = renderFindingsLine(none);
-    assert.ok(!bare.includes("data-findings-text") && !bare.includes("data-v="), JSON.stringify(none));
-    assert.match(bare, /^<p class="onboarding-banner" data-findings-line="true"><a href="\/first-pull-requests\/"[^>]*>Read the report<\/a><\/p>$/);
-  }
-  const shell = renderShell({ ...defaultState(), leaderboardLoading: true, leaderboard: null, report: REPORT_EXAMPLE });
-  assert.ok(shell.includes(html), "the shell draws the line from state.report");
-});
-
-test("home: a report arriving after the shell is drawn is put into the line in place, and only a changed value is rewritten", () => {
-  const written = [];
-  const line = { insertAdjacentHTML: (where, html) => written.push([where, html]), querySelector: () => null };
-  const rootWith = (el) => ({ querySelector: (s) => (s === "[data-findings-line]" ? el : null) });
-  syncFindingsLine(rootWith(line), null);
-  assert.deepEqual(written, [], "no report, nothing written");
-  syncFindingsLine(rootWith(line), REPORT_EXAMPLE);
-  assert.deepEqual(written, [["afterbegin", `<span data-findings-text="true">${fillFromReport(copy.FINDINGS_LINE, REPORT_EXAMPLE)}</span> `]]);
-  const writes = [];
-  const slot = (id, text) => {
-    let current = text;
-    return { get textContent() { return current; }, set textContent(v) { current = v; writes.push([id, v]); } };
-  };
-  const hooks = { one_in: slot("one_in", REPORT_EXAMPLE.values.one_in), deadline_days: slot("deadline_days", "7") };
-  const withText = { querySelector: (s) => (s === "[data-findings-text]" ? { querySelector: (h) => hooks[h.match(/"([a-z_]+)"/)[1]] } : null) };
-  syncFindingsLine(rootWith(withText), REPORT_EXAMPLE);
-  assert.deepEqual(writes, [], "a line with no values has nothing to rewrite");
-});
-
 test("home: the Finding paragraph is filled from report.json as hooks and left out, kicker and all, without a report", () => {
   const withReport = methodologyShell(SNAPSHOT_DOC, METHODOLOGY_DOC, REPORT_EXAMPLE);
   for (const id of ["one_in", "deadline_days"]) assert.ok(withReport.includes(`<span data-v="${id}">${REPORT_EXAMPLE.values[id]}</span>`), id);
@@ -4465,7 +4413,7 @@ test("home: the lists are folded under one closed row, and every link stays insi
   const hrefs = [...html.matchAll(/<a href="([^"]+)"/g)].map((m) => m[1]);
   assert.equal(hrefs.length, 24 + Math.ceil(HOME_COUNTS.rated / RANKING_PAGE_SIZE), "no link lost by folding: 24 to the lists, one per page of the ranking");
   assert.equal(new Set(hrefs).size, hrefs.length, "each link once");
-  assert.equal(copy.HOME_BROWSE_SUMMARY, "Browse by ecosystem, lens or reply time");
+  assert.equal(copy.HOME_BROWSE_SUMMARY, "Browse by language, lens or reply time");
 });
 
 test("home: the browse block links the six ecosystem pages and the four lens pages as real paths, in order, with copy.js words", () => {
@@ -4481,30 +4429,15 @@ test("home: the browse block links the six ecosystem pages and the four lens pag
     ["/javascript/fastest-replies/", "JavaScript"], ["/go/fastest-replies/", "Go"], ["/java/fastest-replies/", "Java"], ["/c-cpp/fastest-replies/", "C and C++"],
     ["/issues/", copy.HOME_BROWSE_ISSUES_LINK],
   ]);
-  assert.ok(html.includes(`<span class="browse-group-label">${copy.HOME_BROWSE_ECOSYSTEMS_LABEL}</span>`) && copy.HOME_BROWSE_ECOSYSTEMS_LABEL === "Browse by ecosystem:");
+  assert.ok(html.includes(`<span class="browse-group-label">${copy.HOME_BROWSE_ECOSYSTEMS_LABEL}</span>`) && copy.HOME_BROWSE_ECOSYSTEMS_LABEL === "Browse by language:");
   assert.ok(html.includes(`<span class="browse-group-label">${copy.HOME_BROWSE_LENSES_LABEL}</span>`) && copy.HOME_BROWSE_LENSES_LABEL === "Browse by contributor lens:");
   assert.ok(html.indexOf(copy.HOME_BROWSE_ECOSYSTEMS_LABEL) < html.indexOf("/rust/") && html.indexOf("/c-cpp/") < html.indexOf(copy.HOME_BROWSE_LENSES_LABEL));
   const shell = renderShell(homeState({ leaderboardLoading: false }));
-  assert.ok(shell.indexOf("data-findings-line") < shell.indexOf("data-home-browse") && shell.indexOf("data-home-browse") < shell.indexOf('class="tabs"'), "right after the findings line");
+  assert.ok(shell.indexOf("pager-bottom") < shell.indexOf("data-home-browse"), "the last thing, below the rows and their pager");
   const onHome = renderBrowseLinks(HOME_COUNTS.rated);
   assert.equal(renderPrerenderedBoard(homeState()).split(onHome).length - 1, 1, "and on the prerendered page, with the ranking's pages");
   assert.ok(html.includes('>Java</a> · <a href="/c-cpp/"') && html.includes('>Career capital</a> · <a href="/senior-systems/"'),
     "a middle dot between two names, so a name of several words reads as one");
-});
-
-test("home: the stars cell prints the same bytes in every locale", () => {
-  const stars = (n) => rowCells({ ...HOME_ROWS[0], stars_audited: n }, {}).cells.find((c) => c.key === "stars").html;
-  assert.deepEqual([stars(0), stars(999), stars(1000), stars(1234567), stars(null)], ["0", "999", "1,000", "1,234,567", copy.MISSING_VALUE]);
-  assert.notEqual((1234567).toLocaleString("de-DE"), "1,234,567", "a locale prints this number differently");
-  const saved = Number.prototype.toLocaleString;
-  try {
-    Number.prototype.toLocaleString = function () { return saved.call(this, "de-DE"); };
-    assert.equal(stars(1234567), "1,234,567", "under German as the default locale");
-    Number.prototype.toLocaleString = function () { return saved.call(this, "hi-IN"); };
-    assert.equal(stars(1234567), "1,234,567", "under Hindi as the default locale");
-  } finally {
-    Number.prototype.toLocaleString = saved;
-  }
 });
 
 test("home: under the board's class the stylesheet shows the table from 768px and the cards below, the app's own breakpoint", () => {
@@ -4537,7 +4470,7 @@ import {
   replyMinN,
   lensWeightsText,
 } from "../views/leaderboard.js";
-import { replyTimeShort, firstReplyHtml, noReplyHtml, noReplyColumnLabel } from "../components/table.js";
+import { replyTimeShort, firstReplyHtml, answeredHtml } from "../components/table.js";
 import { stateForAddress, chromeFor } from "../../prerender.mjs";
 import { pageDescription } from "../views/leaderboard.js";
 
@@ -4547,18 +4480,19 @@ const atAddress = (address, extra = {}) => ({ ...stateForAddress(address), ...ex
 //: Every list of the leaderboard at its own address, and the state each one is (list-views build contract B).
 const LIST_ADDRESSES = [
   ["/rankings/3/", { persona: "balanced", ecosystem: "", query: "", sort: "rank", page: 3, pageSize: 100 }],
+  ["/", {}],
   ["/rust/", { ecosystem: "crates", pageSize: 50 }],
   ["/python/", { ecosystem: "pypi", pageSize: 50 }],
   ["/javascript/", { ecosystem: "npm", pageSize: 50 }],
   ["/go/", { ecosystem: "go", pageSize: 50 }],
   ["/java/", { ecosystem: "maven", pageSize: 50 }],
   ["/c-cpp/", { ecosystem: "systems", pageSize: 50 }],
-  ["/rust/first-timers/", { ecosystem: "crates", persona: "first_timer", pageSize: 50 }],
-  ["/c-cpp/first-timers/", { ecosystem: "systems", persona: "first_timer", pageSize: 50 }],
-  ["/first-timers/", { persona: "first_timer", pageSize: 50 }],
-  ["/career/", { persona: "career_capital", pageSize: 50 }],
-  ["/senior-systems/", { persona: "senior_systems", pageSize: 50 }],
-  ["/ai-assisted/", { persona: "ai_assisted", pageSize: 50 }],
+  ["/rust/first-timers/", { ecosystem: "crates", persona: "first_timer", sort: "rank", pageSize: 50 }],
+  ["/c-cpp/first-timers/", { ecosystem: "systems", persona: "first_timer", sort: "rank", pageSize: 50 }],
+  ["/first-timers/", { persona: "first_timer", sort: "rank", pageSize: 50 }],
+  ["/career/", { persona: "career_capital", sort: "rank", pageSize: 50 }],
+  ["/senior-systems/", { persona: "senior_systems", sort: "rank", pageSize: 50 }],
+  ["/ai-assisted/", { persona: "ai_assisted", sort: "rank", pageSize: 50 }],
   ["/fastest-replies/", { sort: "first_reply", persona: "balanced", ecosystem: "", pageSize: 50 }],
   ["/go/fastest-replies/", { sort: "first_reply", persona: "balanced", ecosystem: "go", pageSize: 50 }],
 ];
@@ -4568,6 +4502,7 @@ test("lists: each list's address parses into its state, and that state writes th
     const parsed = parseLocation(address, "");
     assert.equal(parsed.tab, "ranked", address);
     for (const [key, value] of Object.entries(fields)) assert.equal(parsed[key], value, `${address}: ${key}`);
+    assert.equal(atAddress(address).sort, fields.sort ?? "answered", `${address}: a list that names no order is by the share answered`);
     assert.equal(serializeLocation({ ...defaultState(), ...parsed }), address, `${address} round-trips`);
   }
   // every route of the table, at every instance the export writes (each page of the ranking is its own)
@@ -4589,9 +4524,10 @@ test("lists: each list's address parses into its state, and that state writes th
 test("lists: the most fixed fields win, an ecosystem's path beats a lens's, and a field no path holds falls back to /", () => {
   const at = (fields) => serializeLocation({ ...defaultState(), ...fields });
   // most fixed fields: the ecosystem and the lens together are the ecosystem's first-timer list, not the ecosystem's
-  assert.equal(at({ ecosystem: "crates", persona: "first_timer", pageSize: 50 }), "/rust/first-timers/");
+  assert.equal(at({ ecosystem: "crates", persona: "first_timer", sort: "rank", pageSize: 50 }), "/rust/first-timers/");
   assert.equal(at({ sort: "first_reply", ecosystem: "go", pageSize: 50 }), "/go/fastest-replies/", "three fixed beat the ecosystem's one");
-  assert.equal(at({ page: 3, pageSize: 100 }), "/rankings/3/", "five fixed beat the root");
+  assert.equal(at({ sort: "rank", page: 3, pageSize: 100 }), "/rankings/3/", "five fixed beat the root");
+  assert.equal(at({ page: 3, pageSize: 100 }), "/?page=3&page_size=100", "a page of the home's own order is no page of the ranking");
   // an ecosystem with another lens goes to the ecosystem's path, the lens in its query (the lens's path cannot hold it)
   assert.equal(at({ ecosystem: "crates", persona: "career_capital", pageSize: 50 }), "/rust/?persona=career_capital");
   // a tie in fixed fields goes to the first in table order (an ecosystem's routes come before a lens's)
@@ -4605,7 +4541,7 @@ test("lists: the most fixed fields win, an ecosystem's path beats a lens's, and 
   // a field off the route's default that the route's query does not hold: the root
   assert.equal(at({ sort: "first_reply", pageSize: 50, page: 2 }), "/?sort=first_reply&page=2&page_size=50", "a fastest list has no page 2");
   assert.equal(at({ page: 3, pageSize: 100, query: "flask" }), "/?q=flask&page=3&page_size=100", "a search is no page of the ranking");
-  assert.equal(at({ persona: "first_timer", query: "flask", ecosystem: "" , pageSize: 20 }), "/first-timers/?page_size=20&q=flask");
+  assert.equal(at({ persona: "first_timer", sort: "rank", query: "flask", ecosystem: "" , pageSize: 20 }), "/first-timers/?page_size=20&q=flask");
   assert.equal(at({ page: 3 }), "/?page=3", "page 3 of 20 rows is not a page of the ranking");
   assert.equal(at({}), "/");
   assert.equal(routeForState({ ...defaultState(), tab: "matrix", ecosystem: "crates" }).id, "matrix", "another view keeps its one route");
@@ -4618,13 +4554,13 @@ test("lists: an old form of a list's address loads its path, keeping the other f
   };
   assert.deepEqual(go("/?eco=crates"), { href: "/rust/", load: true });
   assert.deepEqual(go("/?persona=first_timer&eco=go"), { href: "/go/first-timers/", load: true });
-  assert.deepEqual(go("/?page=3&page_size=100"), { href: "/rankings/3/", load: true });
+  assert.deepEqual(go("/?sort=rank&page=3&page_size=100"), { href: "/rankings/3/", load: true });
   assert.deepEqual(go("/rust/?persona=first_timer"), { href: "/rust/first-timers/", load: true });
   assert.deepEqual(go("/?eco=crates&sort=-porchlamp&page=2#rows"), { href: "/rust/?sort=-porchlamp&page=2#rows", load: true }, "the other fields and the fragment");
   assert.deepEqual(go("/?eco=crates&page_size=20"), { href: "/rust/?page_size=20", load: true }, "a page size the old address named is kept");
   assert.deepEqual(go("/?persona=career_capital"), { href: "/career/", load: true });
   assert.deepEqual(go("/index.html?eco=npm"), { href: "/javascript/", load: true });
-  for (const stays of ["/rust/", "/rust/?page=2", "/rust/?eco=pypi", "/rankings/3/", "/rankings/3/?page=9", "/go/fastest-replies/", "/?page=3", "/?eco=crates&tab=matrix"]) {
+  for (const stays of ["/rust/", "/rust/?page=2", "/rust/?eco=pypi", "/rankings/3/", "/rankings/3/?page=9", "/go/fastest-replies/", "/?page=3", "/?page=3&page_size=100", "/?eco=crates&tab=matrix"]) {
     const target = go(stays);
     if (stays.includes("tab=")) assert.equal(target.href, "/matrix/?eco=crates", stays);
     else assert.equal(target, null, stays);
@@ -4673,27 +4609,42 @@ test("lists: the reply cells print the median in hours under 48 and in days abov
   );
   assert.equal(firstReplyHtml({ first_reply_hours: null, first_reply_n: 4 }, true), '<span title="4 pull requests">—</span>', "not measured: a dash, its sample only in the title");
   assert.equal(firstReplyHtml({ first_reply_hours: null, first_reply_n: null }), "—");
-  assert.equal(noReplyHtml({ no_reply_14d_share: 0.345 }), "35%");
-  assert.equal(noReplyHtml({ no_reply_14d_share: 0 }), "0%");
-  assert.equal(noReplyHtml({ no_reply_14d_share: null }), "—");
-  const { cells } = rowCells({ ...LIST_ROWS[2], first_reply_hours: 148.3, first_reply_n: 20, no_reply_14d_share: 0.5 }, {});
-  const keys = cells.map((c) => c.key);
-  assert.deepEqual(keys.slice(keys.indexOf("tier"), keys.indexOf("tier") + 3), ["tier", "first_reply", "no_reply_14d"], "after Tier");
-  assert.equal(cells.find((c) => c.key === "no_reply_14d").html, "50%");
-  const header = renderColumnHeader("rank", false, { noReply: noReplyColumnLabel(REPORT_EXAMPLE) });
-  assert.ok(header.includes('<th data-col="first_reply">First reply (median)</th><th data-col="no_reply_14d">No reply in 14 days</th>'), header);
-  assert.equal(noReplyColumnLabel(null), copy.paramName("gr14_ghost_rate"), "without a report, the parameter's name");
-  assert.ok(renderColumnHeader("rank", false).includes(`<th data-col="no_reply_14d">${escapeHtml(copy.paramName("gr14_ghost_rate"))}</th>`));
-  const card = renderCard({ ...LIST_ROWS[2], first_reply_hours: 148.3, first_reply_n: 20, no_reply_14d_share: 0.5 }, { noReplyLabel: "No reply in 14 days" });
-  assert.ok(card.includes('First reply (median) <span data-card-field="first_reply"><span title="20 pull requests">6.2 days</span></span> · No reply in 14 days <span data-card-field="no_reply_14d">50%</span>'), card);
+  assert.equal(answeredHtml({ no_reply_14d_share: 0.345 }), "<b>65%</b>", "what the printed 35% leaves, never 66%: the project's page says both");
+  assert.equal(answeredHtml({ no_reply_14d_share: 0 }), "<b>100%</b>");
+  assert.equal(answeredHtml({ no_reply_14d_share: 1 }), "<b>0%</b>");
+  assert.equal(answeredHtml({ no_reply_14d_share: null }), "Too few to tell");
+  const row = { ...LIST_ROWS[2], first_reply_hours: 148.3, first_reply_n: 20, no_reply_14d_share: 0.5 };
+  assert.deepEqual(rowCells(row, {}).cells.slice(1).map((c) => c.html), ["<b>50%</b>", '<span title="20 pull requests">6.2 days</span>']);
+  assert.ok(renderColumnHeader("rank").endsWith('<th data-col="answered">Answered within two weeks</th><th data-col="first_reply">First reply (median)</th></tr>'));
+});
+
+test("lists: every list shows the number it is ordered by, and a project without one says so", () => {
+  const row = { ...LIST_ROWS[2], rank: 12, first_reply_hours: 0.367, first_reply_n: 20, no_reply_14d_share: 0.12 };
+  const said = (address, r = row) => {
+    const opts = listRowOpts(atAddress(address, { report: REPORT_EXAMPLE }));
+    const card = renderCard(r, opts);
+    return [listTextOf(card.match(/<div>(.*?)<\/div>/)[1]), listTextOf(card.match(/<div class="leaderboard-card-replies">(.*?)<\/div>/)[1]), listTextOf(rowCells(r, opts).cells[0].html)];
+  };
+  const name = `${row.owner}/${row.name}`;
+  const chip = copy.ecosystemName(row.ecosystem);
+  for (const address of ["/", "/python/"]) assert.deepEqual(said(address), [`${name}${chip}`, "88% answered within two weeks", `${name}${chip}`], address);
+  for (const address of ["/rankings/1/", "/first-timers/", "/career/"]) {
+    assert.deepEqual(said(address), [`#12${name}${chip}`, "88% answered within two weeks", `#12${name}${chip}`], `${address} is in rank order`);
+  }
+  assert.deepEqual(said("/fastest-replies/"), [`${name}${chip}`, "22 minutes to a first reply · 88% answered", `${name}${chip}`]);
+  const few = { ...row, no_reply_14d_share: null, no_reply_14d_n: 7 };
+  assert.equal(said("/", few)[1], "No number: too few pull requests to tell");
+  // the table marks the column its rows are ordered by, and only that one
+  const marked = (address) => [...renderColumnHeader(atAddress(address).sort).matchAll(/data-col="([a-z_]+)" class="is-active" aria-sort="([a-z]+)"/g)].map((m) => m.slice(1));
+  assert.deepEqual([marked("/"), marked("/go/fastest-replies/"), marked("/rankings/1/")], [[["answered", "descending"]], [["first_reply", "ascending"]], []]);
 });
 
 test("lists: each page of the ranking links all its sibling pages, the current one marked, and the home links them all", () => {
   const state = atAddress("/rankings/2/", { leaderboard: listBoard(LIST_ROWS, { total: 4402, page: 2, page_size: 100 }), report: REPORT_EXAMPLE });
   const shell = renderShell(state, DESKTOP);
   const lines = shell.match(/<div class="list-pages" data-list-pages="true">.*?<\/div>/g) || [];
-  assert.equal(lines.length, 2, "above and below the rows");
-  assert.ok(shell.indexOf(lines[0]) < shell.indexOf("<table") && shell.lastIndexOf(lines[1]) > shell.indexOf("</table>"));
+  assert.equal(lines.length, 1);
+  assert.ok(shell.indexOf(lines[0]) > shell.indexOf("</table>"), "below the rows");
   const links = [...lines[0].matchAll(/<a href="([^"]+)" class="onboarding-link"( aria-current="page")?>(\d+)<\/a>/g)];
   assert.equal(links.length, 45, "4,402 projects at 100 a page");
   links.forEach(([, href, current, label], i) => {
@@ -4904,7 +4855,7 @@ test("lists: the app adopts a list's board for the list's state, drops it for an
   }
   const fastest = renderPrerenderedBoard(listPageState("/fastest-replies/", { total: 4402 }));
   assert.equal((fastest.match(/<tr data-owner=/g) || []).length, 30, "the fastest list draws the rows before its cut");
-  assert.ok(!fastest.includes("data-mobile-sort-bar") && !fastest.includes('class="pager'), "and no sort bar or pager");
+  assert.ok(!fastest.includes('class="pager'), "and no pager");
   assert.ok(fastest.includes('<span class="reply-sample">10 pull requests</span>'), "its samples as a second line");
 });
 
@@ -5279,7 +5230,7 @@ test("not-ranked lists: the \"Lists by reason\" line links each list's first pag
 });
 
 test("not-ranked tab: it counts the list it opens, the ecosystem's on /rust/, and never another list's number", () => {
-  const tabCount = (html) => html.match(/Not ranked <span class="count">([^<]*)<\/span>/)[1];
+  const tabCount = (html) => html.match(/Left out, and why <span class="count">([^<]*)<\/span>/)[1];
   const rustRows = [...NR_LIST.gated, ...NR_LIST.unrated].filter((row) => row.ecosystem === "crates").length;
   const all = HOME_COUNTS.gated + HOME_COUNTS.unrated;
   assert.notEqual(rustRows, all);
@@ -5303,7 +5254,7 @@ test("not-ranked tab: it counts the list it opens, the ecosystem's on /rust/, an
   const nrRust = atReason("/not-ranked/", { ecosystem: "crates", notRanked: NR_LIST, leaderboard: HOME_LEADERBOARD });
   assert.equal(tabCount(notRankedRenderShell(nrRust)), String(rustRows));
   assert.equal(nrState.notRankedTabCount(nrRust), notRankedFlatten(NR_LIST, { ecosystem: "crates" }).length);
-  assert.equal(renderTabs("ranked", HOME_COUNTS, 1, null).match(/Not ranked <span class="count">([^<]*)</)[1], "", "null draws no number");
+  assert.equal(tabCount(renderTabs("ranked", HOME_COUNTS, 1, null)), "", "null draws no number");
 });
 
 test("not-ranked lists: the app takes over a list's prerendered page for its own state, and leaves a page of another list alone", () => {
@@ -5431,7 +5382,7 @@ test("not-ranked lists: the prerender draws a list's page from its address: the 
   // a list with an ecosystem draws the Not ranked tab with the ecosystem's count from the same list
   const rust = drawPage(frame, { path: "rust/index.html", view: "ranked", address: "/rust/" }, { ...data, methodology: METHODOLOGY_DOC, leaderboard: listBoard(LIST_ROWS) });
   const rustRows = [...NR_LIST.gated, ...NR_LIST.unrated].filter((row) => row.ecosystem === "crates").length;
-  assert.ok(rust.includes(`Not ranked <span class="count">${rustRows}</span>`), "the ecosystem's count");
+  assert.ok(rust.includes(`Left out, and why <span class="count">${rustRows}</span>`), "the ecosystem's count");
   assert.equal(nrPrerender.needsNotRanked(nrPrerender.stateForAddress("/rust/")), true);
   assert.equal(nrPrerender.needsNotRanked(nrPrerender.stateForAddress("/career/")), false);
 });
@@ -5701,9 +5652,9 @@ test("DEF-03: fastest-replies and not-ranked reason lists do not trap primary/su
   const onFastest = { ...defaultState(), ...stateFromLocation("/fastest-replies/", "") };
   assert.equal(hrefFor(onFastest, "ranked"), "/", "Ranked tab from /fastest-replies/ exits to /");
   const afterTabClick = reduce(onFastest, { type: "SET_TAB", tab: "ranked" });
-  assert.equal(afterTabClick.sort, "rank", "SET_TAB ranked from fastest-replies resets sort to rank");
+  assert.equal(afterTabClick.sort, "answered", "SET_TAB ranked from fastest-replies resets the order to the home's");
 
-  const firstReplyHeader = renderColumnHeader("first_reply", "asc");
+  const firstReplyHeader = renderColumnHeader("first_reply");
   assert.match(firstReplyHeader, /aria-sort="ascending"/, "first_reply column header carries aria-sort=ascending on fastest-replies");
   assert.match(firstReplyHeader, /class="sort-arrow"[^>]*>↑<\/span>/, "first_reply column header shows ascending arrow");
 
@@ -5736,8 +5687,8 @@ test("DEF-09 & DEF-10: semantic table rows/headers have no role=button and non-i
     stars_audited: 1200,
     suspicion: [],
   };
-  const headerHtml = renderColumnHeader("porchlamp", "desc");
-  assert.ok(!headerHtml.includes('role="button"'), "<th> must not override columnheader semantics with role=button");
+  const headerHtml = renderColumnHeader("answered");
+  assert.ok(!/role="button"|tabindex|<button/.test(headerHtml), "no column header is a control");
   assert.match(headerHtml, /aria-sort="descending"/);
 
   const sparkHtml = renderSparkbarGroup([{ id: "responsiveness", label: "Resp", score: 90, coverage: 1 }]);
@@ -5805,14 +5756,11 @@ test("DEF-14: keymap overlay table includes sr-only column headers", () => {
 
 test("DEF-15: form controls carry id/name and adjacent badge/count spans include separating whitespace", () => {
   const tabsHtml = renderTabs("ranked", 1000, 500, defaultState());
-  assert.match(tabsHtml, /Ranked <span class="count">/);
-  assert.match(tabsHtml, /Not ranked <span class="count">/);
+  assert.match(tabsHtml, /In this list <span class="count">/);
+  assert.match(tabsHtml, /Left out, and why <span class="count">/);
 
   const quadHtml = renderQuadrant("Sweet Spot");
   assert.match(quadHtml, /<\/span> Sweet Spot<\/span>/);
-
-  const sortBarHtml = renderMobileSortBar("porchlamp", "desc");
-  assert.match(sortBarHtml, /id="mobile-sort-select" name="sort"/);
 
   const cfgPagerHtml = renderConfigurePager(1, 25, 100);
   assert.match(cfgPagerHtml, /id="configure-pager-size-select" name="page_size"/);
@@ -5903,11 +5851,7 @@ test("HC-006 & Shields: curated hub summary strip and Shields.io live endpoint b
   assert.ok(fastestHtml.includes('data-v="hub.fastest_repo">dtolnay/serde</span>'));
 
   const subHubState = {
-    ...defaultState(),
-    tab: "ranked",
-    ecosystem: "crates",
-    persona: "first_timer",
-    pageSize: 50,
+    ...atAddress("/rust/first-timers/"),
     hubs: {
       ...hubsDoc,
       hubs: {

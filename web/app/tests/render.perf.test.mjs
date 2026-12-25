@@ -73,7 +73,7 @@ function patchWindow(doc, tbody, rows, range, opts) {
 function visibleRanksIn(tbody) {
   return tbody.children
     .filter((tr) => !tr.hasAttribute("aria-hidden"))
-    .map((tr) => Number(tr.children[0].innerHTML));
+    .map((tr) => Number(tr.dataset.name.replace("repo-", ""))); // synthesizeRows names each row by its rank
 }
 
 test("U-13/U-19: 1,000 synthetic rows (the max page size) — initial windowed patch stays inside budget", () => {
@@ -166,7 +166,7 @@ test("U-19: a one-row data change patches exactly one <tr>", () => {
 
   const targetIndex = Math.floor((range.start + range.end) / 2);
   const changedRows = rows.slice();
-  changedRows[targetIndex] = { ...changedRows[targetIndex], porchlamp: changedRows[targetIndex].porchlamp + 1 };
+  changedRows[targetIndex] = { ...changedRows[targetIndex], no_reply_14d_share: 0.25 };
 
   const beforeLen = doc.mutationLog.length;
   patchWindow(doc, tbody, changedRows, range, { showPersonaDelta: false, selectedRepoKey: null });

@@ -15,8 +15,9 @@ export const BRAND_NAME = "Porchlamp";
 export const BRAND_TAGLINE = "Find the projects that leave the light on.";
 
 export const NAV_LEADERBOARD = "Leaderboard";
-/** The leaderboard view's own heading (visually hidden): the name people search for. */
+/** The heading of a page of the ranking until its rows have loaded. */
 export const LEADERBOARD_HEADING = "Porchlamp rankings";
+/** The home's heading: the question every row answers. */
 export const HOME_QUESTION = "Will they answer your pull request?";
 /** After the share answered, on a card; the short form follows the reply time on a fastest-reply list. */
 export const CARD_ANSWERED = "answered within two weeks";
@@ -27,8 +28,8 @@ export const CARD_NO_NUMBER = "No number: {reason}";
 export const CARD_TOO_FEW = "too few pull requests to tell";
 export const NAV_NOT_RANKED = "Not ranked";
 
-export const TAB_RANKED = "Ranked";
-export const TAB_NOT_RANKED = "Not ranked";
+export const TAB_RANKED = "In this list";
+export const TAB_NOT_RANKED = "Left out, and why";
 
 export const SEARCH_PLACEHOLDER = "Search owner/repo…";
 export const SEARCH_LABEL = "Search repositories";
@@ -38,8 +39,8 @@ export function snapshotChipTitle(snapshotId, benchmarkVersion) {
   return `${snapshotId} · benchmark ${benchmarkVersion}`;
 }
 export const PERSONA_LABEL = "Persona";
-export const ECOSYSTEM_LABEL = "Ecosystem";
-export const ECOSYSTEM_ALL = "All ecosystems";
+export const ECOSYSTEM_LABEL = "Language";
+export const ECOSYSTEM_ALL = "All languages";
 /**
  * Each ecosystem's name wherever the site names one, in plain language (owner, 2026-10-17): the app's filter
  * (ECOSYSTEMS, below), and the report and the pages porchlamp/serve/ writes, whose Python reads this map
@@ -1202,13 +1203,13 @@ export const FINDINGS_LINK_LABEL = "Read the report";
 /** The home's links to the lists (views/leaderboard.js `renderBrowseLinks`): the nav's name and its lines' labels. */
 export const HOME_BROWSE_LABEL = "Browse";
 /** The one row the home folds those lines under; the links themselves stay in the page, closed until the reader opens them. */
-export const HOME_BROWSE_SUMMARY = "Browse by ecosystem, lens or reply time";
-export const HOME_BROWSE_ECOSYSTEMS_LABEL = "Browse by ecosystem:";
+export const HOME_BROWSE_SUMMARY = "Browse by language, lens or reply time";
+export const HOME_BROWSE_ECOSYSTEMS_LABEL = "Browse by language:";
 export const HOME_BROWSE_LENSES_LABEL = "Browse by contributor lens:";
 /** The home's lines to the other lists (views/leaderboard.js `renderBrowseLinks`); the ranking line heads the page
  *  links of every page of the ranking too. */
 export const HOME_BROWSE_RANKING_LABEL = "The whole ranking, {page_size} projects a page:";
-export const HOME_BROWSE_FIRST_TIMERS_LABEL = "First-time contributors by ecosystem:";
+export const HOME_BROWSE_FIRST_TIMERS_LABEL = "First-time contributors by language:";
 export const HOME_BROWSE_FASTEST_LABEL = "Fastest first reply:";
 export const HOME_BROWSE_FASTEST_ALL = "All projects";
 export const HOME_BROWSE_ISSUES_LABEL = "Good first issues:";
@@ -1501,13 +1502,15 @@ export const PARAM_MEANINGS = Object.freeze({
   dx: "Developer experience, 0 to 100: half CI run time, half setup signals.",
 });
 
-/** The number block of a ranked project's page: its label, and the line under the number; {count} is how many were measured. */
+/** The number block of a project's page: its label, and the lines under the number; {count} is how many were measured.
+ *  Only people count as an answer: the engine skips bots' replies and closes (porchlamp/core/gates.py). */
 export const PROJECT_NUMBER_LABEL = "Answered within two weeks";
-export const PROJECT_NUMBER_TEXT = "of {count} pull requests from outside the project: a reply, a review, a merge or a close.";
+export const PROJECT_NUMBER_TEXT = "of {count} pull requests from outside the project. A person replied, reviewed, merged or closed; bots do not count.";
 export const PROJECT_NUMBER_WAIT = "When someone answers, it usually takes {time}.";
-export const PROJECT_NUMBER_NEWCOMERS = "Newcomers, people with nothing merged here in the past year: {merged} of their {count} decided pull requests were merged.";
+export const PROJECT_NUMBER_NEWCOMERS = "Newcomers, people with nothing merged here in the past year: {merged} of their pull requests were merged, {closed} were closed without a merge.";
 /** In place of the number of a ranked project below the share's minimum sample, on its page and in the table. */
 export const PROJECT_NUMBER_NONE = "Too few to tell";
+export const PROJECT_NUMBER_NONE_TEXT = "Fewer than ten pull requests from outside the project could be counted for this.";
 export const PROJECT_MORE = "All measurements";
 /** The page's lede; {date} is the snapshot date. */
 export const PROJECT_LEDE = "What happens to a stranger's pull request here, in the Porchlamp snapshot of {date}.";

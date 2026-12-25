@@ -254,6 +254,15 @@ function ecosystemChip(ecosystem) {
   return `<a class="eco-chip project-eco" href="/${e(slug)}/">${e(pair[1])}</a>`;
 }
 
+/** What became of newcomers' pull requests, from the share merged and how many were merged or closed. */
+function newcomersLine(fresh) {
+  const merged = Math.round(fresh.value * fresh.n);
+  return fill(copy.PROJECT_NUMBER_NEWCOMERS, {
+    merged: hook("number.newcomers_merged", fmtInt(merged)),
+    closed: hook("number.newcomers_closed", fmtInt(fresh.n - merged)),
+  });
+}
+
 function headBlock(rec, mode, opts, ranked) {
   const d = rec.detail;
   const key = `${d.owner}/${d.name}`;
@@ -278,18 +287,24 @@ function headBlock(rec, mode, opts, ranked) {
   const fresh = byParam("mr_first_rate");
   const bh = d.black_hole_evidence;
   const ghost = byParam("gr14_ghost_rate") || (bh ? { value: bh.unanswered_share, n: bh.population_n } : null);
-  // The number people can quote: the share of outside pull requests answered within 14 days, first on every page.
+  const numberHead = `<div class="project-number" id="first-reply"><p class="project-number-label">${e(copy.PROJECT_NUMBER_LABEL)}</p>`;
+  // The number people can quote: the share of outside pull requests answered within 14 days, first on every page. A
+  // ranked project with too few of them says that instead; one that is not ranked has its reason (bannerBlock).
   const number = measuredRow(ghost)
-    ? `<div class="project-number" id="first-reply"><p class="project-number-label">${e(copy.PROJECT_NUMBER_LABEL)}</p>` +
-      `<p class="project-number-value">${hook("number.answered", percentWhole(1 - ghost.value))}</p>` +
+    ? numberHead +
+      `<p class="project-number-value">${hook("number.answered", answeredPercent(ghost.value))}</p>` +
       `<p class="project-number-text">${fill(copy.PROJECT_NUMBER_TEXT, { count: hook("number.count", fmtInt(ghost.n)) })}` +
       (measuredRow(reply) ? ` ${fill(copy.PROJECT_NUMBER_WAIT, { time: hook("number.reply_time", replyTimeShort(reply.value)) })}` : "") +
       `</p>` +
       (measuredRow(fresh) && fresh.n >= 10
-        ? `<p class="project-number-text">${fill(copy.PROJECT_NUMBER_NEWCOMERS, { merged: hook("number.newcomers_merged", fmtInt(Math.round(fresh.value * fresh.n))), count: hook("number.newcomers", fmtInt(fresh.n)) })}</p>`
+        ? `<p class="project-number-text">${newcomersLine(fresh)}</p>`
         : "") +
       `</div>`
-    : "";
+    : ranked && ghost && ghost.unmeasured_reason === "insufficient_n"
+      ? numberHead +
+        `<p class="project-number-value">${e(copy.PROJECT_NUMBER_NONE)}</p>` +
+        `<p class="project-number-text">${e(copy.PROJECT_NUMBER_NONE_TEXT)}</p></div>`
+      : "";
   return (
     crumb +
     `<div class="project-head">` +
@@ -835,7 +850,8 @@ function similarBlock(rec, mode) {
 
 /**
  * renderProject(record, opts) -> the markup of one project (see the options at the top of this file).
- *  page:  h1, breadcrumb and lede; every section a plain open card, readable without script; Compare is a link.
+ *  page:  h1, breadcrumb, the share answered or the reason there is none; every other section inside one fold, in the
+ *         page's own HTML, readable without script.
  *  panel: h2 inside the drawer dialog; Close, and "Full page →" when the caller gives `pageHref`.
  * The layout follows the view's own width (a CSS container), so the 520 px panel and a phone get the same stacked rows.
  */
@@ -844,10 +860,13 @@ export function renderProject(rec, opts = {}) {
   const kind = opts.kind || kindOf(rec.detail);
   const ranked = kind === "rated";
   const badge = !ranked && opts.badgeHtml ? `<section class="project-card">${opts.badgeHtml}</section>` : "";
+  // Why a project is not ranked stands in the open. An unanswered project's reason is its number, above it already.
+  const reason = ranked ? "" : bannerBlock(rec, kind, opts);
+  const told = rec.detail.gate_reason === "black_hole" && Boolean(rec.detail.black_hole_evidence);
   const more =
     (ranked
       ? `<div class="project-card key-facts-card">${keyFactsBlock(rec)}</div>` + compositeBlock(rec, mode, opts) + deltaBlock(rec, mode)
-      : bannerBlock(rec, kind, opts) + badge) +
+      : (told ? reason : "") + badge) +
     blackHoleBlock(rec, mode) +
     pillarsBlock(rec, mode) +
     parametersBlock(rec, mode, opts) +
@@ -856,5 +875,5 @@ export function renderProject(rec, opts = {}) {
     (ranked ? playbookBlock(rec, mode) : "") +
     similarBlock(rec, mode);
   const rest = mode === "page" ? `<details class="project-more"><summary>${e(copy.PROJECT_MORE)}</summary>${more}</details>` : more;
-  return `<div class="project-view is-${mode}">${headBlock(rec, mode, opts, ranked)}${rest}</div>`;
+  return `<div class="project-view is-${mode}">${headBlock(rec, mode, opts, ranked)}${told ? "" : reason}${rest}</div>`;
 }

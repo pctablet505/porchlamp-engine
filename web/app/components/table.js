@@ -142,8 +142,8 @@ export function renderColumnHeader(sortField, showPersonaDelta, labels = {}) {
       if (!col.sortable) {
         const tooltip = col.vanity ? ` title="${escapeHtml(copy.VANITY_TOOLTIP)}"` : "";
         const label = col.key === "no_reply_14d" && labels.noReply ? labels.noReply : col.label;
-        if (col.key === "first_reply" && String(sortField || "").replace(/^-/, "") === "first_reply") {
-          const dir = String(sortField || "").startsWith("-") ? "descending" : "ascending";
+        if (String(sortField || "").replace(/^-/, "") === col.key) { // the column the list is ordered by
+          const dir = sortDirectionLabel(sortField);
           const glyph = dir === "ascending" ? "↑" : "↓";
           return `<th data-col="${col.key}" class="is-active" aria-sort="${dir}">${escapeHtml(label)} <span class="sort-arrow" aria-hidden="true">${glyph}</span></th>`;
         }

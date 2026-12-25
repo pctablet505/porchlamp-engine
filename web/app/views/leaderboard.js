@@ -893,12 +893,12 @@ export function renderRowHtml(row, opts) {
 
 /** The card `createCardElement` builds for `row`, with its `data-key`. */
 export function renderCardHtml(row, opts) {
-  const { selected = false, previousRow = null } = opts || {};
+  const { selected = false, previousRow = null, ranked = false } = opts || {};
   const drawn = renderCard(row, opts);
   const inner = drawn.slice(drawn.indexOf(">") + 1, drawn.length - "</div>".length);
   return (
     `<div data-owner="${escapeHtml(row.owner)}" data-name="${escapeHtml(row.name)}" title="${escapeHtml(copy.ROW_OPEN_HINT)}" ` +
-    `class="${classAttr("leaderboard-card", isTieMate(row, previousRow) && "row-tied", selected && "row-selected")}" ` +
+    `class="${classAttr("leaderboard-card", ranked && isTieMate(row, previousRow) && "row-tied", selected && "row-selected")}" ` +
     `data-rendered="${escapeHtml(inner)}" data-key="${escapeHtml(rowKey(row))}">${inner}</div>`
   );
 }
