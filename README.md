@@ -121,7 +121,7 @@ The pipeline, in order:
 | `porchlamp/store/` | SQLite schema, forward-only migrations, writer and queries. |
 | `porchlamp/serve/` | FastAPI app, wire contract, and the guard that refuses to serve an unverified database. |
 | `porchlamp/audit/`, `porchlamp/verify/` | Read-only audits (coverage, anchors, sensitivity, ties, detectors) and a live re-verification canary. |
-| `web/app/` | The UI: leaderboard, matrix, compare, configure weights, methodology. |
+| `web/app/` | The UI: the rankings, what was left out of them and why, each project's page, the report, the methodology. |
 | `web/static/api.js` | The static site's stand-in for the API: answers every request from precomputed JSON. |
 
 The v1 modules at the top of `porchlamp/` (`engine.py`, `lakehouse.py` and friends) are
