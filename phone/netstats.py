@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = 1
-KEEP_DAYS = 14
+KEEP_DAYS = 60                  # what a run used is told until the next one is done: two weeks, four of rest, two weeks
 NETS = ("wifi", "mobile")
 FLUSH_EVERY_S = 10.0
 MAX_REFUSED_HOSTS = 50  # a hostile repo list must not grow the file without bound
@@ -177,6 +177,15 @@ class NetStats:
             day = (today - timedelta(days=back)).strftime("%Y-%m-%d")
             out.append({"day": day, **self.bytes_for_day(day)})
         return out
+
+    def bytes_between(self, start: float, end: float) -> dict[str, int] | None:
+        """The bytes of the days from ``start`` to ``end``; None when the counters do not reach back to the first one."""
+        first, last = day_of(start), day_of(end)
+        with self._lock:
+            if not self._days or min(self._days) > first:
+                return None
+            days = [entry.get("hosts", {}) for day, entry in self._days.items() if first <= day <= last]
+            return {net: sum(self._total(h, net) for hosts in days for h in hosts.values()) for net in NETS}
 
     def errors_today(self) -> int:
         with self._lock:

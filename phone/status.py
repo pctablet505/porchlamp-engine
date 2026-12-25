@@ -1,10 +1,15 @@
 """The snapshot ``status()`` returns, and every sentence the app shows. Standard library only.
 
-The app draws what this module says; it adds no wording of its own. Every number is measured: progress from the
-engine's per-repo lines of the current pass (``RunState``) against the pass's repo count, the ETA from the recent
-rate, the reset time as a clock time, the next cycle in whole days. The progress samples and the data size are taken
-by the monitor thread on a timer (``Progress``, ``DataSize``), so ``build`` itself only reads memory and a few marker
-files.
+The words answer the owner, not the machine: ``headline`` and ``detail`` say what he must do, or that there is nothing to
+do, and ``answers`` say whether it is running, done and safe. What only he can do is an alert of level ``attention``: the
+app sends it as a message, and the first one is the top line. A hold that ends by itself (battery, heat, network, GitHub's
+limits) is neither; it is told under "Is it running?". ``state`` and ``reason`` are the machine's own view, by which the
+app keeps the phone awake.
+
+Every number is measured: progress from the engine's per-repo lines of the current pass (``RunState``) against the
+pass's repo count, the days of a run from its step markers, the data use from the counters. The progress samples and the
+data size are taken by the monitor thread on a timer (``Progress``, ``DataSize``), so ``build`` itself only reads memory
+and a few small files.
 """
 
 from __future__ import annotations
@@ -17,7 +22,7 @@ import threading
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from phone.archive import LAYERS
 from phone.events import _atomic_write, iso_local, redact
@@ -27,7 +32,10 @@ from phone.runner import STEP_NAMES, marker_ts
 SCHEMA = 1
 STUCK_AFTER_S = 25 * 60
 ETA_WARMUP_S = 20 * 60
-RESTART_NOTE_S = 1800
+HELD_AFTER_S = 86400            # a hold this long is no longer one that ends by itself (the longest in December 2026: 7 h)
+DAY_S = 86400
+RUN_DAYS = 14                   # how long a run takes until this phone has finished one of its own
+RUN_SLACK_DAYS = 3              # how much longer than the last one a run may take before the token has to be new
 STEP_ORDER = ("L1", "L0", "L2", "L3g", "L3c", "L4", "LK")
 STEP_PHRASE = {
     "L1": "pull requests",
@@ -57,6 +65,19 @@ def datetime_text(ts: float) -> str:
     return f"{date_text(ts)}, {clock_text(ts)}"
 
 
+def day_month(ts: float) -> str:
+    """``8 January``, kept on one line."""
+    d = datetime.fromtimestamp(ts)
+    return f"{d.day}\u00a0{d:%B}"
+
+
+def size_text(n: int) -> str:
+    """``75 GB``, ``3.3 GB``, ``410 MB``: decimal units, as phones report them."""
+    if n >= 1e9:
+        return (f"{n / 1e9:.0f}" if n >= 9.95e9 else f"{n / 1e9:.1f}".removesuffix(".0")) + "\u00a0GB"
+    return f"{n / 1e6:.0f}\u00a0MB"
+
+
 def plural(n: int, one: str, many: str | None = None) -> str:
     return f"{n} {one if n == 1 else (many or one + 's')}"
 
@@ -73,15 +94,6 @@ def span_text(seconds: float, up: bool = True) -> str:
     if seconds < 48 * 3600:
         return plural(max(1, round(seconds / 3600)), "hour")
     return plural(max(1, round(seconds / 86400)), "day")
-
-
-def whole_days(ts: float, now: float) -> int:
-    """Whole days from ``now`` to ``ts``, rounded down, never negative."""
-    return max(0, int((ts - now) // 86400))
-
-
-def days_text(n: int) -> str:
-    return "today" if n == 0 else f"in {plural(n, 'day')}"
 
 
 def stopped_note(k: int) -> str:
@@ -335,11 +347,24 @@ def previous_finish(home: Path) -> float | None:
     return best
 
 
-def run_end(home: Path) -> float | None:
-    """When the finished run in ``state/refresh`` ended: the time of its last step's marker, None without one."""
-    if marker_ts(home / "state" / "refresh" / "MAIN.done") is None:
-        return None
-    return max(layer_times(home).values(), default=None)
+def last_run(home: Path, one_is_open: bool) -> tuple[float | None, float | None]:
+    """``(start, end)`` of the last finished run, from its step markers: they are in ``state/refresh`` until the next run
+    starts, then among the retired ones. The start is None when that run did not have the first step."""
+    folder = home / "state" / ("refresh-prev" if one_is_open else "refresh")
+    done, starts, ends = [0.0], [0.0], []
+    try:
+        names = [p.name for p in folder.iterdir()]
+    except OSError:
+        names = []
+    for name in names:                                      # a retired marker may have a stamp after its name
+        kind = (done if name.startswith("MAIN.done") else starts if name.startswith("L1.staged")
+                else ends if ".complete" in name else None)
+        if kind is not None and (ts := marker_ts(folder / name)) is not None:
+            kind.append(ts)
+    if len(done) == 1 or not ends:
+        return None, None
+    start, end = max(starts), max(ends)
+    return (start if sorted(done)[-2] < start < end else None), end     # after the run before it, or it is that run's
 
 
 #: Written when the finished data has left the phone. Nothing on the phone notices a copy over the cable, so somebody
@@ -364,12 +389,46 @@ def copied(home: Path, end: float, now: float) -> tuple[float, bool] | None:
     return (ts, by == ["phone"]) if end <= ts <= now + 86400 else None
 
 
-def data_waits(e: Any, now: float) -> bool:
-    """A finished run's data is still only on this phone: nobody marked it as copied and no drop-box has it."""
-    end = run_end(e.home)
-    if e.runstate.mode != "idle" or end is None or copied(e.home, end, now):
-        return False
-    return e.settings.value("delivery_mode") == "lan" or e.last_upload_at is None or e.last_upload_at < end
+class Run(NamedTuple):
+    """The run in progress, the last finished one and the next one."""
+
+    opened: float | None        # when the run in progress began
+    day: int                    # its day, from 1
+    about: int                  # how many days a run takes: what the last one took
+    start: float | None         # the last finished run
+    end: float | None
+    mark: tuple[float, bool] | None     # its data was copied: when, and whether the button said so
+    waits: bool                 # its data is still only on this phone
+    due: float | None           # when the next run starts
+
+    @property
+    def which_day(self) -> str:
+        return f"day {self.day} of about {self.about}" if self.day <= self.about else f"day {self.day}"
+
+
+def run_facts(e: Any, now: float, times: dict[str, float], due: float | None) -> Run:
+    opened = marker_ts(e.home / "state" / "refresh" / "cycle.open")
+    if opened is None and e.runstate.mode == "running":
+        opened = now
+    start, end = last_run(e.home, opened is not None)
+    about = RUN_DAYS if start is None or end is None else max(1, round((end - start) / DAY_S))
+    mark = None if end is None else copied(e.home, end, now)
+    waits = end is not None and mark is None
+    if e.settings.value("delivery_mode") != "lan":          # the app itself uploads a finished run, and knows when it has
+        waits = waits and opened is None and (e.last_upload_at is None or e.last_upload_at < end)
+    elif opened is not None and times:                      # the new run finished a step: the old data is being replaced
+        waits = False
+    day = 0 if opened is None else max(0, int((now - opened) // DAY_S)) + 1
+    return Run(opened, day, about, start, end, mark, waits, due)
+
+
+def archives_size(home: Path, layers: list[str]) -> int | None:
+    """Bytes of the finished steps' archives, which is what a copy moves; None unless every one of them is known."""
+    try:
+        sizes = [json.loads((home / "archives" / f"{lay}.meta.json").read_text(encoding="utf-8"))["bytes"] for lay in layers]
+        return sum(int(size) for size in sizes) if sizes else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def has_history(home: Path) -> bool:
@@ -393,27 +452,83 @@ def selected_steps(settings_layers: list[str]) -> list[str]:
 REPEATED_ERRORS = 3
 YOUR_TURN = "Your turn: the data is ready"
 YOUR_TURN_HOW = "Plug this phone into the computer and copy the data."
+NEW_TOKEN = "Put in a new GitHub token"
 RUN_STATES_ACTIVE = ("working", "waiting", "retrying")
 
 
-def _alerts(e: Any, state: str, code: str | None, free_gb: float) -> list[dict[str, str]]:
+def _token_problem(e: Any, now: float, run: Run) -> tuple[str, str] | None:
+    """``(alert id, why)`` when the token on the phone will not carry the next run, or the one in progress, to its end."""
+    c = e.controls
+    if not e.needs_token():
+        return None
+    if not c.token_present:
+        return "no_token", "There is none on this phone."
+    if c.token_state == "rejected":
+        return "token_rejected", "GitHub refused the one on this phone."
+    if c.token_state == "too_powerful":
+        return "token_too_powerful", ("The one on this phone can reach more than public data, so it is not used. "
+                                      "Make a classic token with no scopes.")
+    begins, ends = run.opened or run.due, e.token_ends
+    if ends is None or begins is None or ends >= max(begins + run.about * DAY_S, now) + RUN_SLACK_DAYS * DAY_S:
+        return None
+    which = "the next run" if run.opened is None else "this run"
+    into = (datetime.fromtimestamp(ends).date() - datetime.fromtimestamp(begins).date()).days
+    if ends <= now:
+        return "token_ends", f"The one on this phone ended on {day_month(ends)}."
+    if into > run.about:
+        when = f"close to the end of {which}"
+    elif run.opened is not None:
+        when = "before this run is done"
+    elif into < 0:
+        when = "before the next run starts"
+    else:
+        when = "the day the next run starts" if into == 0 else f"{'one day' if into == 1 else f'{into} days'} into the next run"
+    return "token_ends", f"The one on this phone ends on {day_month(ends)}, {when}."
+
+
+def _alerts(e: Any, now: float, state: str, code: str | None, free_gb: float, run: Run, hold: str) -> list[dict[str, str]]:
+    """What only the owner can do, the most urgent first: a run that cannot go on, data to copy, the token, the upload."""
     out: list[dict[str, str]] = []
 
     def add(alert_id: str, level: str, title: str, text: str) -> None:
         out.append({"id": alert_id, "level": level, "title": title, "text": text})
 
-    c = e.controls
+    if not e.started:
+        return out
     s = e.settings.get()
-    if state == "finished" and s["delivery_mode"] == "lan":
+    token = _token_problem(e, now, run)
+    busy = e.runstate.mode != "idle" and not e.stopped
+    if state == "first_run":
+        if token:
+            add("no_token", "attention", "No token yet", "Add the GitHub token in Settings.")
+        token = None
+    elif token and run.opened is not None and token[0] != "token_ends":
+        add(token[0], "attention", NEW_TOKEN, f"{token[1]} Nothing is lost: collecting carries on from here once a new one works.")
+        token = None
+    if code == "disk_low":
+        add("disk_low", "attention", "Free some space on this phone",
+            f"Only {free_gb:.1f} GB is left, so collecting waits. It carries on by itself above 3 GB.")
+    if e.stuck and busy:
+        add("stuck", "attention", "No progress for 25 minutes",
+            "The collector restarted itself, and still nothing comes in. Tap Try again.")
+    if e.runstate.failures >= REPEATED_ERRORS and busy:
+        add("repeated_errors", "attention", "A step keeps failing",
+            f"It stopped with an error {e.runstate.failures} times in a row, and it keeps trying. "
+            "The check at the top right can show what is wrong.")
+    if (state in ("first_run", "attention") and e.no_candidates()) or code == "no_candidates":
+        add("no_candidates", "info" if state == "first_run" else "attention", "No repo list yet",
+            "Send the list from the workstation, then it starts.")
+    quiet_since = max(e.last_progress_ts(), run.opened or 0.0)
+    if run.opened is not None and not out and state != "paused_by_user" and busy and now - quiet_since >= HELD_AFTER_S:
+        why = hold or "GitHub does not answer."
+        add("held", "attention", "Nothing collected for a day",
+            f"{why[0].upper()}{why[1:]} Nothing has come in since {day_month(quiet_since)}, {clock_text(quiet_since)}.")
+    if run.waits and s["delivery_mode"] == "lan":
         add("data_ready", "attention", YOUR_TURN, YOUR_TURN_HOW)
-    if not c.token_present and e.needs_token():
-        add("no_token", "attention", "No token yet", "Add the GitHub token in Settings.")
-    elif c.token_present and c.token_state == "rejected":
-        add("token_rejected", "attention", "GitHub rejected the token",
-            "Paste a new token in Settings, then tap Test.")
-    elif c.token_present and c.token_state == "too_powerful":
-        add("token_too_powerful", "attention", "That token is too powerful",
-            "Collection did not start. Use a classic token with no scopes.")
+    if token and run.opened is None and run.due is not None:
+        add(token[0], "attention", f"One thing to do before {day_month(run.due)}", f"{NEW_TOKEN}. {token[1]}")
+    elif token:
+        add(token[0], "attention", NEW_TOKEN, token[1])
     if s["delivery_mode"] != "lan":
         if not s["drop_repo"]:
             add("no_drop_repo", "attention", "No drop-box repo set",
@@ -429,20 +544,70 @@ def _alerts(e: Any, state: str, code: str | None, free_gb: float) -> list[dict[s
                 "Use a fine-grained token scoped only to the private drop-box repository.")
         elif e.last_upload_error:
             add("upload_failed", "attention", "Drop-box upload failed", redact(e.last_upload_error))
-    if code == "disk_low":
-        add("disk_low", "attention", f"Only {free_gb:.1f} GB of space is left",
-            "Collection is paused. Free some space, then tap Resume.")
-    if e.runstate.failures >= REPEATED_ERRORS:
-        add("repeated_errors", "attention", "Repeated errors",
-            f"A step stopped with an error {e.runstate.failures} times in a row. "
-            "The self-check can show what is wrong.")
-    if e.stuck:
-        add("stuck", "attention", "No progress for 25 minutes",
-            "The collector looks stuck. Tap Resume, or run the self-check.")
-    if (state in ("first_run", "attention") and e.no_candidates()) or code == "no_candidates":
-        add("no_candidates", "info" if state == "first_run" else "attention", "No repo list yet",
-            "Send the list from the workstation, then it starts.")
     return out
+
+
+#: Alerts that are never the top line: the drop-box can wait until a run is finished, and Settings shows them too.
+UPLOAD_ALERTS = ("no_drop_repo", "no_upload_token", "upload_token_rejected", "upload_token_too_powerful", "upload_failed")
+
+
+def _answers(e: Any, now: float, state: str, layer: str | None, idx: int, n_steps: int, run: Run, hold: str,
+             top: dict[str, str] | None, times: dict[str, float]) -> list[dict[str, str]]:
+    """Is it running? Is it done? Is it safe? Each answer starts with the answer."""
+    going = run.opened is not None
+    if state == "first_run" or (run.end is None and not going):
+        return []
+    due = day_month(run.due) if run.due is not None else "its day"
+    told = top["id"] if top else ""
+    on_day = f" This is {run.which_day}." if going else ""
+    if state in ("stopped", "paused_by_user"):
+        running = f"No. You {'stopped' if state == 'stopped' else 'paused'} it.{on_day}"
+    elif told in ("stuck", "repeated_errors"):
+        running = f"It keeps trying.{on_day}"
+    elif told == "no_candidates" or (going and told in ("no_token", "token_rejected", "token_too_powerful", "disk_low")):
+        running = f"No. It is waiting.{on_day}"
+    elif going:
+        yes = f"Yes, {run.which_day}" if told else "Yes"                    # the top line has the day when nothing is to do
+        if hold:
+            running = f"{yes}, but resting: {hold}"
+        else:
+            running = f"{yes}. It is on step {idx} of {n_steps}: {STEP_PHRASE[layer]}." if layer else f"{yes}. It is starting."
+    elif run.waits and run.start is not None:
+        running = f"No. It ran from {day_month(run.start)} to {day_month(run.end)}, {clock_text(run.end)}."
+    elif told:
+        running = f"No. The next run starts by itself on {due} and takes {_about_text(run.about)}."
+    else:
+        running = "No. Nothing is using the network."
+
+    ended = day_month(run.end) if run.end is not None else ""
+    if going:
+        done = (f"Not yet. It should be done about {day_month(run.opened + run.about * DAY_S)}." if run.day <= run.about
+                else f"Not yet. It is taking longer than the last run, which took {plural(run.about, 'day')}.")
+        if run.waits:
+            done += f" The data of {ended} is still here, until this run replaces it."
+        elif ended and e.settings.value("delivery_mode") == "lan" and run.mark is None:
+            done += f" The data of {ended} was not copied, and this run replaces it."
+    elif run.waits:
+        projects, size = e.progress.candidates(), archives_size(e.home, list(times))
+        what = [f"All {projects:,} projects"] if projects else []
+        if size:
+            what.append(size_text(size))
+        done = (f"Yes. {', '.join(what)}. " if what else "Yes. ") + f"It stays here until the next run replaces it, after {due}."
+    else:
+        done = f"Yes. The last run ended on {ended}. " + (
+            f"Its data went to the drop-box on {day_month(e.last_upload_at)}." if run.mark is None
+            else f"You marked its data as copied on {day_month(run.mark[0])}." if run.mark[1]
+            else f"The computer has had its data since {day_month(run.mark[0])}.")
+
+    uploads = "uploads nothing" if e.settings.value("delivery_mode") == "lan" else "uploads only to your own drop-box"
+    safe = f"Yes. It only reads public pages and {uploads}."
+    since, until = (run.opened, now) if going else (run.start, run.end)
+    used = None if since is None else e.stats.bytes_between(since, until)
+    if used is not None:
+        mobile = f"{size_text(used['mobile'])} of" if used["mobile"] >= 1e6 else "no"
+        safe += (f" {'So far this run has' if going else 'The last run'} used {size_text(used['wifi'])} of Wi-Fi "
+                 f"and {mobile} mobile data.")
+    return [{"q": "Is it running?", "a": running}, {"q": "Is it done?", "a": done}, {"q": "Is it safe?", "a": safe}]
 
 
 def build(e: Any) -> dict[str, Any]:
@@ -463,22 +628,22 @@ def build(e: Any) -> dict[str, Any]:
     pct = max(0, min(100, int(100 * done / total))) if total > 0 else 0
     free_gb = c.free_gb()
     reason = e.current_reason()
-    if rs.mode == "idle" and reason is not None and reason.state not in ("paused_by_user", "attention"):
+    if rs.mode == "idle" and reason is not None and reason.state != "paused_by_user":
         reason = None       # the rules go on watching the phone, but with nothing running there is nothing they hold back
     net_type = facts.get("network") if facts.get("network") in ("wifi", "mobile", "none") else "none"
-    restart_note = (f" \u00b7 restarted by Android at {clock_text(e.restart_ts)}"
-                    if e.restart_ts is not None and now - e.restart_ts <= RESTART_NOTE_S else "")
 
     due = e.next_due()
     last_finished = e.last_finished(times, steps_sel)
-
-    state, code, headline, detail, reason_text = _words(
-        e, now=now, reason=reason, layer=layer, idx=idx, n_steps=n_steps, done=done, total=total, stopped=stopped,
-        due=due, last_finished=last_finished, waits=data_waits(e, now), net_type=net_type, free_gb=free_gb,
-        restart_note=restart_note, facts=facts, s=s)
+    rate = e.gate.rate_state()
+    run = run_facts(e, now, times, due)
+    state, code, headline, detail, reason_text = _state(e, reason, rate, layer, run)
+    hold = _hold(e, now, reason, rate, s, facts) if run.opened is not None else ""
+    alerts = _alerts(e, now, state, code, free_gb, run, hold)
+    top = next((a for a in alerts if a["level"] == "attention" and a["id"] not in UPLOAD_ALERTS), None)
+    if top is not None and state not in ("first_run", "paused_by_user", "stopped"):
+        headline, detail = top["title"], top["text"]
 
     budget = e.gate.budget()
-    rate = e.gate.rate_state()
     github = {"calls_left": int(budget["remaining"]) if budget else 0,
               "limit": int(budget["limit"]) if budget else 0,
               "resets_in_s": max(0, int(budget["reset"] - now)) if budget else 0,
@@ -565,7 +730,8 @@ def build(e: Any) -> dict[str, Any]:
         "tokens": {"github": {"set": c.token_present, "state": c.token_state if c.token_present else "untested",
                               "tested_at": iso_local(c.token_tested_at) if c.token_tested_at else None},
                    "lan": {"set": e.lan_token_set}},
-        "alerts": _alerts(e, state, code, free_gb),
+        "answers": _answers(e, now, state, layer, idx, n_steps, run, hold, top, times),
+        "alerts": alerts,
         "health": {"last_error": e.last_error(), "retries_today": e.stats.errors_today(),
                    "uptime_s": max(0, int(now - e.start_ts))},
         "device": {"power_save": bool(facts.get("power_save", False)),
@@ -577,27 +743,30 @@ def build(e: Any) -> dict[str, Any]:
     return snapshot
 
 
-Words = tuple[str, "str | None", str, str, str]
+def _about_text(days: int) -> str:
+    return "about two weeks" if 13 <= days <= 15 else f"about {plural(days, 'day')}"
 
 
-def _words(e: Any, *, now: float, reason: Any, layer: str | None, idx: int, n_steps: int, done: int, total: int,
-           stopped: int, due: float | None, last_finished: float | None, waits: bool, net_type: str,
-           free_gb: float, restart_note: str, facts: dict[str, Any], s: dict[str, Any]) -> Words:
-    """``(state, reason code, headline, detail, reason text)`` for the moment."""
-    c = e.controls
+def _state(e: Any, reason: Any, rate: tuple[str, float] | None, layer: str | None, run: Run
+           ) -> tuple[str, str | None, str, str, str]:
+    """``(state, reason code, headline, detail, reason text)`` for the moment. The headline and the detail are those of a
+    moment that asks nothing of the owner; what he must do takes their place."""
     rs = e.runstate
-    rate = e.gate.rate_state()
+    starting = ("Starting up", "Getting ready. This takes a few seconds.")
+    messages = ("You get a message when its data is ready, or if it gets stuck."
+                if e.settings.value("delivery_mode") == "lan" else "You get a message if it gets stuck.")
+    calm = ((f"Collecting, {run.which_day}", f"Nothing for you to do. {messages}") if run.opened is not None else starting)
 
     if e.stopped:
         return ("stopped", "user", "Stopped",
                 "Collection is stopped and nothing is using the network. Progress is saved. "
                 "Tap Start when you want it to carry on.", "Stopped by you.")
     if not e.started:
-        return ("starting", None, "Starting up", "Getting ready. This takes a few seconds.", "")
-    needs_token = e.needs_token()
-    if not has_history(e.home) and (e.no_candidates() or (needs_token and not c.token_present)):
-        if needs_token and not c.token_present:
-            link = "" if (e.lan_token_set or s["delivery_mode"] == "github_drop") else " and the link token"
+        return ("starting", None, *starting, "")
+    needs_token, token = e.needs_token(), e.controls.token_present
+    if not has_history(e.home) and (e.no_candidates() or (needs_token and not token)):
+        if needs_token and not token:
+            link = "" if (e.lan_token_set or e.settings.value("delivery_mode") == "github_drop") else " and the link token"
             return ("first_run", "token_missing", "Welcome to the collector",
                     f"Nothing is collecting yet. Add the GitHub token{link} to begin.", "No token yet.")
         return ("first_run", None, "No repo list yet",
@@ -607,113 +776,50 @@ def _words(e: Any, *, now: float, reason: Any, layer: str | None, idx: int, n_st
         if reason.state == "paused_by_user":
             return ("paused_by_user", "user", "Paused by you",
                     "Progress is saved. Nothing is using the network. Tap Resume to carry on.", reason.text)
-        if reason.state == "paused":
-            return _paused_words(reason, s, facts, free_gb)
         if reason.state == "starting":
             if reason.code == "token_untested":
                 return ("starting", None, "Checking the GitHub token",
                         "It checks that the token can see public data only. This takes a few seconds.", "")
-            return ("starting", None, "Starting up", "Getting ready. This takes a few seconds.", "")
-        if reason.state == "waiting":
-            return _waiting_words(reason, c, s)
-        if reason.state == "retrying":
-            left = max(0.0, (reason.resume_at or now) - now)
-            return ("retrying", "slow_network", "The network is slow",
-                    f"{plural(s['timeout_streak'], 'request')} in a row got no answer from the network. "
-                    f"Trying again in {span_text(left)}.", reason.text)
-        if reason.state == "attention":
-            return _token_words(reason)
+            return ("starting", None, *starting, "")
+        code = "token_rejected" if reason.code == "token_too_powerful" else reason.code
+        return (reason.state, code, *calm, reason.text)         # paused, waiting, retrying, or attention for the token
     if e.stuck:
-        return ("attention", "stuck", "No progress for 25 minutes",
-                "The collector was restarted. If this happens again you get an alert. "
-                "Tap Resume, or run the self-check.", "No progress for 25 minutes.")
+        return ("attention", "stuck", *calm, "No progress for 25 minutes.")
     if rs.failures >= REPEATED_ERRORS:
-        why = f" ({redact(rs.last_failure)})" if rs.last_failure else ""
-        return ("attention", "repeated_errors", "A step keeps failing",
-                f"It stopped with an error {rs.failures} times in a row{why}. It tries again soon. "
-                "The self-check can show what is wrong.", "A step keeps failing.")
+        return ("attention", "repeated_errors", *calm, "A step keeps failing.")
     if rs.mode == "no_candidates":
-        return ("attention", "no_candidates", "No repo list yet",
-                "The workstation has not sent the list of projects. It starts by itself once the list arrives.",
-                "No repo list yet.")
+        return ("attention", "no_candidates", *calm, "No repo list yet.")
     if rate is not None:
-        left = max(0.0, rate[1] - now)
-        if e.secondary_hold():                      # GitHub's secondary limit: thousands of calls may be left
-            return ("waiting", "rate_limit", "GitHub asked the collector to slow down",
-                    f"It carries on by itself at {clock_text(rate[1])}, in {span_text(left)}.",
-                    "GitHub asked the collector to slow down.")
-        budget = e.gate.budget()
-        calls = (f"Only {int(budget['remaining']):,} calls are left, and it keeps {s['rate_floor']:,} for you. "
-                 if budget else "")
-        return ("waiting", "rate_limit", "Waiting for GitHub's hourly limit",
-                f"{calls}It carries on by itself at {clock_text(rate[1])}, in {span_text(left)}.",
-                "Waiting for GitHub's hourly limit.")
+        return ("waiting", "rate_limit", *calm, "GitHub asked the collector to slow down." if e.secondary_hold()
+                else "Waiting for GitHub's hourly limit.")
+    if rs.mode == "idle" and run.waits:                        # with a drop-box the app itself carries the data away
+        return ("finished", None, "The run is finished", "Uploading its data to the private drop-box." if e.uploading
+                else "Its data is ready to upload to the private drop-box.", "")
     if rs.mode == "idle":
-        if waits:
-            if s["delivery_mode"] == "lan":
-                return ("finished", None, YOUR_TURN, YOUR_TURN_HOW, "")
-            done_detail = ("Uploading the finished cycle to the private drop-box." if e.uploading
-                           else "The data is ready to upload to the private drop-box.")
-            return ("finished", None, f"Cycle finished: {n_steps} of {n_steps} steps", done_detail, "")
-        if due is not None:
-            last = f"Last cycle finished {datetime_text(last_finished)}. " if last_finished else ""
-            return ("idle", None, f"Idle, next cycle due {date_text(due)}",
-                    f"{last}Next cycle starts {date_text(due)} ({days_text(whole_days(due, now))}). "
-                    "Nothing is running, so nothing is using the network.", "")
+        return ("idle", None, f"Nothing to do until {day_month(run.due)}" if run.due is not None else "Nothing to do",
+                f"The next run starts by itself and takes {_about_text(run.about)}. {messages}", "")
     if layer is None or rs.mode != "running":
-        return ("starting", None, "Starting up", "Getting ready. This takes a few seconds.", "")
-    pass_note = f" \u00b7 pass {rs.run}" if rs.run >= 2 else ""
-    mobile_note = " \u00b7 using mobile data" if net_type == "mobile" else ""
-    count = f" \u00b7 {done:,} of {total:,} projects checked{stopped_note(stopped)}" if total else ""
-    return ("working", None, f"Collecting {STEP_PHRASE[layer]}",
-            f"Step {idx} of {n_steps}{count}{pass_note}{mobile_note}{restart_note}", "")
+        return ("starting", None, *starting, "")
+    return ("working", None, *calm, "")
 
 
-def _paused_words(reason: Any, s: dict[str, Any], facts: dict[str, Any], free_gb: float) -> Words:
-    if reason.code == "battery":
-        level = s["battery_pause_pct"]
-        return ("paused", "battery", f"Battery is at {facts.get('battery_pct')}%",
-                f"The limit is {level}%. It carries on at {level + 5}%.", reason.text)
-    if reason.code == "heat":
-        limit = s["heat_pause_c"]
-        temp = facts.get("temp_c", 0.0)
-        return ("paused", "heat", f"The phone is hot ({temp:.0f} \u00b0C)",
-                f"Battery temperature is {temp:.0f} \u00b0C. It carries on once it cools below {limit - 3} \u00b0C.",
-                reason.text)
-    return ("paused", "disk_low", f"Only {free_gb:.1f} GB of space is left",
-            "Collection is paused so nothing gets cut off. It resumes by itself above 3 GB. "
-            "Free some space, then tap Resume.", reason.text)
-
-
-def _waiting_words(reason: Any, c: Any, s: dict[str, Any]) -> Words:
-    both = s["network"] == "wifi_mobile"
-    if reason.text.startswith("Data Saver"):
-        return ("waiting", "no_wifi", "Waiting for Wi-Fi",
-                "Data Saver is on, so mobile data is not used. It carries on when Wi-Fi returns.", reason.text)
-    lost = c.wifi_lost_at
-    if lost is not None:
-        if both:
-            return ("waiting", "no_wifi", f"Network lost at {clock_text(lost)}",
-                    f"The network was lost at {clock_text(lost)}, so it waits. It carries on when a network returns.",
-                    reason.text)
-        return ("waiting", "no_wifi", f"Wi-Fi lost at {clock_text(lost)}",
-                f"Wi-Fi was lost at {clock_text(lost)} and mobile data is off, so it waits. "
-                "It carries on when Wi-Fi returns.", reason.text)
-    if both:
-        return ("waiting", "no_wifi", "Waiting for a network",
-                "There is no network. It carries on when one returns.", reason.text)
-    return ("waiting", "no_wifi", "Waiting for Wi-Fi",
-            "Mobile data is off, so it waits. It carries on when Wi-Fi returns.", reason.text)
-
-
-def _token_words(reason: Any) -> Words:
-    if reason.code == "token_missing":
-        return ("attention", "token_missing", "No GitHub token",
-                "Collection is waiting for a token. Add it in Settings. Nothing was lost.", reason.text)
-    if reason.code == "token_too_powerful":
-        return ("attention", "token_rejected", "That token is too powerful",
-                "The token can reach more than public data, so it was refused. Make a token with no scopes.",
-                reason.text)
-    return ("attention", "token_rejected", "GitHub rejected the token",
-            "Collection is paused. Nothing was lost: all progress is saved, and it carries on from here "
-            "once the token works.", reason.text)
+def _hold(e: Any, now: float, reason: Any, rate: tuple[str, float] | None, s: dict[str, Any], facts: dict[str, Any]) -> str:
+    """Why a run is resting and when it carries on by itself, to follow "resting:"; empty when it is not resting."""
+    code = reason.code if reason is not None else None
+    if code == "battery":
+        return f"the battery is at {facts.get('battery_pct')}%. It carries on by itself at {s['battery_pause_pct'] + 5}%."
+    if code == "heat":
+        return (f"the phone is too warm ({facts.get('temp_c') or 0.0:.0f}\u00a0\u00b0C). "
+                f"It carries on by itself below {s['heat_pause_c'] - 3}\u00a0\u00b0C.")
+    if code == "no_wifi":
+        if reason.text.startswith("Data Saver"):
+            return "Data Saver is on. It carries on by itself when Wi-Fi is back."
+        if s["network"] == "wifi_mobile":
+            return "there is no network. It carries on by itself when one is back."
+        return "there is no Wi-Fi, and mobile data is off. It carries on by itself when Wi-Fi is back."
+    if code == "slow_network":
+        return f"the network does not answer. It tries again in {span_text(max(0.0, (reason.resume_at or now) - now))}."
+    if code is None and rate is not None:
+        why = "GitHub asked it to slow down." if e.secondary_hold() else "GitHub allows only so many requests an hour."
+        return f"{why} It carries on by itself at {clock_text(rate[1])}."
+    return ""

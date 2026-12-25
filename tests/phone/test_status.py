@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import pytest
 
 from phone import entry, runner
+from phone.status import stopped_note
 from tests.helpers.rig import GH, LAN, LAYERS, T0, WIFI, Rig, idle_rig
 
 pytestmark = pytest.mark.usefixtures("clean_env", "utc")
@@ -21,6 +22,11 @@ def rig(tmp_path):
 
 def keys(d: dict) -> set[str]:
     return set(d)
+
+
+def running(s: dict) -> str:
+    """The answer to "Is it running?"."""
+    return s["answers"][0]["a"]
 
 
 def repo_lines(n: int, upto: int, stop_every: int = 0, prune_every: int = 0, fail_every: int = 0) -> list[str]:
@@ -59,7 +65,7 @@ def test_the_snapshot_carries_every_field_of_the_contract_and_its_amendments(rig
     rig.run_on()
     s = rig.status()
     assert keys(s) >= {"schema", "now", "state", "headline", "detail", "reason", "progress", "cycle", "github",
-                       "network", "phone", "contacts", "lan", "tokens", "alerts", "health", "device"}
+                       "network", "phone", "contacts", "lan", "tokens", "answers", "alerts", "health", "device"}
     assert s["schema"] == 1 and datetime.fromisoformat(s["now"]).timestamp() == pytest.approx(T0, abs=1)
     assert keys(s["reason"]) == {"code", "text", "resume_at", "override"}
     assert keys(s["progress"]) == {"step_index", "step_count", "step_name", "done", "total", "pct", "eta_text",
@@ -136,8 +142,8 @@ def test_working_numbers_are_measured_from_the_outcome_lines_against_the_candida
     rig.clock.advance(12)
     s = rig.status()
     assert s["state"] == "working" and s["reason"]["code"] is None
-    assert s["headline"] == "Collecting pull requests"
-    assert s["detail"] == "Step 1 of 7 · 40 of 100 projects checked"
+    assert s["headline"] == "Collecting, day 1 of about 14"
+    assert running(s) == "Yes. It is on step 1 of 7: pull requests."
     p = s["progress"]
     assert (p["step_index"], p["step_count"], p["step_name"]) == (1, 7, "Pull requests")
     assert (p["done"], p["total"], p["pct"]) == (40, 100, 40)
@@ -152,11 +158,11 @@ def test_the_owners_layer_selection_changes_the_step_numbers(rig):
     rig.eng.settings.set({"layers": ["L0", "LK"]})
     rig.run_on("L0")
     s = rig.status()
-    assert s["detail"].startswith("Step 1 of 2") and [x["id"] for x in s["cycle"]["steps"]] == ["L0", "LK"]
+    assert "on step 1 of 2: project details" in running(s) and [x["id"] for x in s["cycle"]["steps"]] == ["L0", "LK"]
     assert s["progress"]["step_count"] == 2
 
 
-def test_a_confirming_pass_and_mobile_data_and_a_restart_show_in_the_detail(tmp_path):
+def test_mobile_data_shows_in_the_snapshot_and_a_restart_by_android_in_the_timeline(tmp_path):
     r = Rig(tmp_path, started=False, facts=None)
     (r.home / "state" / "running").write_text("1\n")                    # left behind: Android killed the process
     r.eng.start(GH, LAN)
@@ -166,12 +172,9 @@ def test_a_confirming_pass_and_mobile_data_and_a_restart_show_in_the_detail(tmp_
     r.run_on("L1", run=2)
     assert r.eng.restart_ts == T0
     s = r.status()
-    assert s["detail"] == ("Step 1 of 7 \u00b7 0 of 100 projects checked \u00b7 pass 2 \u00b7 using mobile data "
-                           "\u00b7 restarted by Android at 10:00")
+    assert s["state"] == "working" and s["headline"] == "Collecting, day 1 of about 14"
     assert s["network"]["type"] == "mobile" and s["network"]["mobile_allowed"] is True
     assert "Restarted by Android" in [e["text"] for e in r.eng.timeline.list(0, 50)]
-    r.clock.advance(1801)
-    assert "restarted by Android" not in r.status()["detail"]
     clean = Rig(tmp_path / "clean", facts=WIFI)                          # a normal start has no marker to find
     assert clean.eng.restart_ts is None
 
@@ -214,13 +217,11 @@ def test_progress_counts_outcome_lines(rig):
     p = s["progress"]
     assert (p["done"], p["total"], p["pct"]) == (2, 2, 100)
     assert (p["checked"], p["stopped"], p["pruned"], p["failed"]) == (2, 1, 0, 0)
-    assert s["detail"] == "Step 4 of 7 \u00b7 2 of 2 projects checked \u00b7 1 needs only the pull-request check"
 
 
-def test_one_stopped_project_reads_needs(rig):
-    rig.run_on("L3g")
-    replay(rig, P4_LINES)
-    assert rig.status()["detail"].endswith("\u00b7 1 needs only the pull-request check")
+def test_one_stopped_project_reads_needs():
+    assert stopped_note(1) == " \u00b7 1 needs only the pull-request check"
+    assert stopped_note(7) == " \u00b7 7 need only the pull-request check" and stopped_note(0) == ""
 
 
 def test_a_failed_project_counts_as_checked(rig):
@@ -229,7 +230,6 @@ def test_a_failed_project_counts_as_checked(rig):
     s = rig.status()
     p = s["progress"]
     assert (p["checked"], p["stopped"], p["pruned"], p["failed"], p["total"], p["pct"]) == (100, 7, 0, 2, 100, 100)
-    assert s["detail"] == "Step 6 of 7 \u00b7 100 of 100 projects checked \u00b7 7 need only the pull-request check"
     assert p["eta_text"] == "Finishing this step"
 
 
@@ -240,7 +240,6 @@ def test_pruned_projects_count_but_say_nothing(rig):
     s = rig.status()
     p = s["progress"]
     assert (p["checked"], p["stopped"], p["pruned"], p["failed"], p["total"], p["pct"]) == (40, 0, 8, 0, 40, 100)
-    assert s["detail"] == "Step 2 of 2 \u00b7 40 of 40 projects checked"
 
 
 def test_the_four_counts_are_zero_when_no_step_runs_and_in_the_cold_snapshot(rig):
@@ -268,7 +267,6 @@ def test_total_falls_back_to_the_candidate_count(rig):
     rig.run_on("L1")                                # before gather prints its size line
     s = rig.status()
     assert (s["progress"]["done"], s["progress"]["total"]) == (0, 100)
-    assert s["detail"] == "Step 1 of 7 \u00b7 0 of 100 projects checked"
 
 
 def test_eta_reaches_finishing(tmp_path):
@@ -382,23 +380,22 @@ def test_eta_leaves_out_the_time_of_a_pure_skip_start(tmp_path):
 
 
 # ---- waiting, retrying ----------------------------------------------------------------------------------------------
-def test_waiting_for_the_github_limit_names_the_clock_time_the_calls_left_and_the_floor(rig):
+def test_waiting_for_the_github_limit_names_the_clock_time(rig):
     rig.run_on("L1")
     rig.eng.gate.feed_budget({"x-ratelimit-remaining": "500", "x-ratelimit-limit": "5000",
                               "x-ratelimit-reset": str(int(T0 + 2280)), "x-ratelimit-resource": "core"})
     rig.eng.gate._rates[0] = ("core", T0 + 2280)
     s = rig.status()
     assert s["state"] == "waiting" and s["reason"]["code"] == "rate_limit"
-    assert s["headline"] == "Waiting for GitHub's hourly limit"
-    assert s["detail"] == (f"Only 500 calls are left, and it keeps 500 for you. It carries on by itself at "
-                           f"{rig.at(2280)}, in 38 minutes.")
+    assert running(s) == ("Yes, but resting: GitHub allows only so many requests an hour. "
+                          f"It carries on by itself at {rig.at(2280)}.")
     assert datetime.fromisoformat(s["reason"]["resume_at"]).timestamp() == pytest.approx(T0 + 2280, abs=1)
     assert (s["github"]["calls_left"], s["github"]["limit"], s["github"]["resets_in_s"]) == (500, 5000, 2280)
 
 
 def test_a_hold_for_githubs_secondary_limit_says_slow_down_with_no_call_count(rig, monkeypatch):
     """RB5 follow-up 9: during a hold GitHub's secondary limit set (thousands of calls are left), the words say GitHub
-    asked the collector to slow down and when it carries on, with no call count and no hourly limit. A primary limit
+    asked it to slow down and when it carries on, with no call count and no hourly limit. A primary limit
     that then outlasts it gives the hourly-limit words back."""
     from porchlamp.collect import ghcli
 
@@ -412,22 +409,19 @@ def test_a_hold_for_githubs_secondary_limit_says_slow_down_with_no_call_count(ri
     rig.eng.gate._rates[0] = ("graphql", T0 + 600)
     s = rig.status()
     assert s["state"] == "waiting" and s["reason"]["code"] == "rate_limit"
-    assert s["headline"] == "GitHub asked the collector to slow down"
-    assert s["detail"] == f"It carries on by itself at {rig.at(600)}, in 10 minutes."
-    assert "calls" not in s["detail"] and "hourly" not in s["headline"] + s["detail"]
+    assert running(s) == f"Yes, but resting: GitHub asked it to slow down. It carries on by itself at {rig.at(600)}."
     assert datetime.fromisoformat(s["reason"]["resume_at"]).timestamp() == pytest.approx(T0 + 600, abs=1)
     throttle.hold(3600.0)                                               # a primary limit outlasts the secondary hold
-    assert rig.status()["headline"] == "Waiting for GitHub's hourly limit"
+    assert "GitHub allows only so many requests an hour" in running(rig.status())
 
 
-def test_no_wifi_says_wifi_lost_at_the_time_it_was_lost_and_waits_for_it_to_return(rig):
+def test_no_wifi_waits_for_it_to_return_and_the_timeline_says_when_it_was_lost(rig):
     rig.run_on("L1")
     rig.clock.advance(7 * 60)
     rig.eng.update_device(json.dumps({**WIFI, "network": "none", "wifi_ip": None}))
     s = rig.status()
     assert s["state"] == "waiting" and s["reason"]["code"] == "no_wifi" and s["network"]["type"] == "none"
-    assert s["headline"] == "Wi-Fi lost at 10:07"
-    assert "Wi-Fi was lost at 10:07 and mobile data is off" in s["detail"]
+    assert "there is no Wi-Fi, and mobile data is off" in running(s)
     rig.eng.update_device(json.dumps(WIFI))
     assert rig.status()["state"] == "working"
     texts = [e["text"] for e in reversed(rig.eng.timeline.list(0, 50))]
@@ -438,13 +432,13 @@ def test_no_wifi_from_the_start_and_data_saver_have_their_own_words(tmp_path):
     r = Rig(tmp_path, facts={**WIFI, "network": "none", "wifi_ip": None})
     r.run_on("L1")
     s = r.status()
-    assert s["headline"] == "Waiting for Wi-Fi" and "Mobile data is off, so it waits" in s["detail"]
+    assert "there is no Wi-Fi, and mobile data is off" in running(s)
     r.eng.settings.set({"network": "wifi_mobile"})
     r.eng.update_device(json.dumps({**WIFI, "network": "mobile", "wifi_ip": None, "data_saver": True}))
     s = r.status()
-    assert s["state"] == "waiting" and "Data Saver is on" in s["detail"]
+    assert s["state"] == "waiting" and "Data Saver is on" in running(s)
     r.eng.update_device(json.dumps({**WIFI, "network": "none", "wifi_ip": None, "data_saver": False}))
-    assert r.status()["headline"] == "Waiting for a network"
+    assert "there is no network" in running(r.status())
 
 
 def test_a_streak_of_unanswered_requests_is_retrying_with_the_time_it_tries_again(rig):
@@ -454,8 +448,7 @@ def test_a_streak_of_unanswered_requests_is_retrying_with_the_time_it_tries_agai
     rig.eng.controls.on_failure("deps.dev", True)
     s = rig.status()
     assert s["state"] == "retrying" and s["reason"]["code"] == "slow_network"
-    assert s["headline"] == "The network is slow"
-    assert s["detail"] == "2 requests in a row got no answer from the network. Trying again in 10 minutes."
+    assert running(s) == "Yes, but resting: the network does not answer. It tries again in 10 minutes."
     assert datetime.fromisoformat(s["reason"]["resume_at"]).timestamp() == pytest.approx(T0 + 600, abs=1)
     assert s["health"]["last_error"]["text"] == "2 requests in a row got no answer from the network"
     assert s["health"]["last_error"]["action"].startswith("It waits 10 minutes")
@@ -470,21 +463,21 @@ def test_battery_heat_and_disk_pauses_have_their_numbers_their_override_and_thei
     rig.eng.update_device(json.dumps({**WIFI, "battery_pct": 18, "charging": False}))
     s = rig.status()
     assert s["state"] == "paused" and s["reason"]["code"] == "battery" and s["reason"]["override"] == "battery"
-    assert s["headline"] == "Battery is at 18%" and s["detail"] == "The limit is 20%. It carries on at 25%."
+    assert "the battery is at 18%. It carries on by itself at 25%." in running(s)
     assert s["cycle"]["steps"][0]["state"] == "paused"
     rig.eng.override("battery", True)
     assert rig.status()["state"] == "working"
     rig.eng.update_device(json.dumps({**WIFI, "temp_c": 41.0}))
     s = rig.status()
     assert s["state"] == "paused" and s["reason"]["code"] == "heat" and s["reason"]["override"] == "heat"
-    assert s["headline"] == "The phone is hot (41 \u00b0C)"
-    assert "cools below 37 \u00b0C" in s["detail"]
+    assert "too warm (41\u00a0\u00b0C). It carries on by itself below 37\u00a0\u00b0C." in running(s)
     rig.eng.update_device(json.dumps({**WIFI, "temp_c": 30.0}))
     rig.free[0] = 1.2
     rig.clock.advance(2)                                               # the rules are looked at again every second
     s = rig.status()
     assert s["state"] == "paused" and s["reason"]["code"] == "disk_low" and s["reason"]["override"] is None
-    assert s["headline"] == "Only 1.2 GB of space is left" and "resumes by itself above 3 GB" in s["detail"]
+    assert s["headline"] == "Free some space on this phone"
+    assert "Only 1.2 GB is left" in s["detail"] and "carries on by itself above 3 GB" in s["detail"]
     assert [a["id"] for a in s["alerts"]] == ["disk_low"]
     rig.free[0] = 3.5
     rig.clock.advance(2)
@@ -525,22 +518,24 @@ def test_stuck_rejected_too_powerful_missing_token_and_repeated_errors_are_atten
     rig.eng.stuck = True
     s = rig.status()
     assert s["state"] == "attention" and s["reason"]["code"] == "stuck"
-    assert s["headline"] == "No progress for 25 minutes" and "Tap Resume, or run the self-check" in s["detail"]
+    assert s["headline"] == "No progress for 25 minutes" and "Tap Try again" in s["detail"]
     assert [a["id"] for a in s["alerts"]] == ["stuck"]
     rig.eng.stuck = False
     rig.eng.controls.set_token(True, "rejected", T0)
     s = rig.status()
     assert (s["state"], s["reason"]["code"], s["headline"]) == ("attention", "token_rejected",
-                                                               "GitHub rejected the token")
+                                                               "Put in a new GitHub token")
+    assert "GitHub refused the one on this phone" in s["detail"]
     assert [a["id"] for a in s["alerts"]] == ["token_rejected"] and s["tokens"]["github"]["state"] == "rejected"
     assert s["cycle"]["steps"][0]["state"] == "stopped"
     rig.eng.controls.set_token(True, "too_powerful", T0)
     s = rig.status()
-    assert s["headline"] == "That token is too powerful" and [a["id"] for a in s["alerts"]] == ["token_too_powerful"]
+    assert "more than public data" in s["detail"] and [a["id"] for a in s["alerts"]] == ["token_too_powerful"]
     rig.eng.controls.set_token(False)
     rig.mark("L1.staged", T0 - 100)                                    # there is history now, so this is not a first run
     s = rig.status()
-    assert (s["state"], s["reason"]["code"], s["headline"]) == ("attention", "token_missing", "No GitHub token")
+    assert (s["state"], s["reason"]["code"], s["headline"]) == ("attention", "token_missing", "Put in a new GitHub token")
+    assert "There is none on this phone" in s["detail"]
     assert [a["id"] for a in s["alerts"]] == ["no_token"]
     rig.eng.controls.set_token(True, "accepted", T0)
     rig.eng.runstate.failures = 3
@@ -565,9 +560,7 @@ def test_idle_is_the_state_of_a_home_with_every_step_complete_and_a_fresh_main_d
     r.eng.mark_copied()                                        # until then the finished data is the owner's turn
     s = r.status()
     assert s["state"] == "idle" and s["reason"]["code"] is None
-    assert s["headline"] == "Idle, next cycle due 8 Nov"
-    assert s["detail"] == ("Last cycle finished 11 Oct, 04:04. Next cycle starts 8 Nov (in 26 days). "
-                           "Nothing is running, so nothing is using the network.")
+    assert s["headline"] == "Nothing to do until 8\u00a0November" and running(s) == "No. Nothing is using the network."
     assert any(line == "Idle, next cycle due 2026-11-08" for line in lines)         # logged, not a silent sleep
     assert "Idle, next cycle due 2026-11-08" in r.eng.techlog.read_text()
     assert datetime.fromisoformat(s["cycle"]["next_due"]).timestamp() == pytest.approx(
@@ -580,22 +573,13 @@ def test_idle_is_the_state_of_a_home_with_every_step_complete_and_a_fresh_main_d
     assert "Idle. The next cycle is due 8 Nov" in [e["text"] for e in r.eng.timeline.list(0, 20)]
 
 
-def test_the_next_cycle_is_counted_in_whole_days_rounded_down_and_follows_the_interval(tmp_path):
+def test_the_date_of_the_next_run_follows_the_interval(tmp_path):
     r, _ = idle_rig(tmp_path)
-    r.clock.advance(-86400)
     r.eng.mark_copied()
-    r.clock.advance(86400)
-    r.clock.advance(26 * 86400 + 3 * 3600)                     # 15 hours to go: less than a day, so "today"
-    assert "Next cycle starts 8 Nov (today)" in r.status()["detail"]
-    r.clock.now = T0
-    assert "(in 26 days)" in r.status()["detail"]
-    r.clock.advance(-86400)                                    # 27 d 18 h to go: rounded down, not up
-    assert "(in 27 days)" in r.status()["detail"]
+    assert r.status()["headline"] == "Nothing to do until 8\u00a0November"
     r.eng.settings.set({"interval_days": 7})
-    r.clock.now = T0
     s = r.status()
-    assert s["headline"] == "Idle, next cycle due 18 Oct" and "(in 5 days)" in s["detail"]
-    assert s["cycle"]["interval_days"] == 7
+    assert s["headline"] == "Nothing to do until 18\u00a0October" and s["cycle"]["interval_days"] == 7
 
 
 def test_stopped_says_it_is_stopped_and_nothing_uses_the_network(rig):
@@ -702,11 +686,12 @@ def test_delivery_block_alerts_and_finished_detail(tmp_path):
     r.eng.upload_token_state = "accepted"
     waits = r.status()
     assert waits["state"] == "finished" and "data_ready" not in {a["id"] for a in waits["alerts"]}
-    assert waits["detail"] == "The data is ready to upload to the private drop-box."       # the app does it, not the owner
+    assert waits["detail"] == "Its data is ready to upload to the private drop-box."       # the app does it, not the owner
     r.eng.last_upload_tag = "cycle-2026-10-11-deadbeefcafe"
     r.eng.last_upload_at = r.clock()
     done = r.status()
-    assert done["state"] == "idle"
+    assert done["state"] == "idle" and done["answers"][1]["a"].endswith("Its data went to the drop-box on 12\u00a0October.")
+    assert "uploads only to your own drop-box" in done["answers"][2]["a"]
     assert done["delivery"]["upload_token"]["set"] is True
     assert done["delivery"]["last_tag"] == "cycle-2026-10-11-deadbeefcafe"
 

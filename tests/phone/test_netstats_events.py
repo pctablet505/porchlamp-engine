@@ -55,17 +55,17 @@ def test_days_roll_over_and_seven_days_are_zero_filled_oldest_first(tmp_path):
     assert next(h for h in stats.hosts() if h["host"] == "a.example")["bytes_7d"] == 33
 
 
-def test_counters_survive_a_restart_and_old_days_are_trimmed_at_fourteen(tmp_path):
+def test_counters_survive_a_restart_and_old_days_are_trimmed_at_sixty(tmp_path):
     clock = FakeClock()
     path = tmp_path / "n.json"
     stats = NetStats(path, clock)
     stats.add("old.example", "wifi", calls=1, recv=1)
-    clock.advance(15 * DAY)
+    clock.advance(61 * DAY)
     stats.add("new.example", "wifi", calls=1, recv=5)
     stats.flush()
     again = NetStats(path, clock)
     days = json.loads(path.read_text())["days"]
-    assert list(days) == [day_of(clock())]                       # the 15-day-old day is gone
+    assert list(days) == [day_of(clock())]                       # the 61-day-old day is gone
     assert again.bytes_today()["wifi"] == 5
     assert [h["host"] for h in again.hosts()] == ["new.example"]
 

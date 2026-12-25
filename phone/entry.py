@@ -119,7 +119,9 @@ class Engine:
         self._upload_token: str | None = None
         self.upload_token_state = "untested"
         self.upload_token_tested_at: float | None = None
-        self._last_test: tuple[str, str, float] | None = None   # (digest, state, time): never the value
+        self._last_test: tuple[str, str, float, float | None] | None = None   # (digest, state, time, end): never the value
+        ends = self.stats.meta_get("token_ends")                # kept, so that a restart does not send its message again
+        self.token_ends: float | None = float(ends) if isinstance(ends, (int, float)) else None
         self._last_upload_test: tuple[str, str, str, float] | None = None  # (digest, repo, state, time)
         self.uploading = False
         self.last_upload_at: float | None = None
@@ -163,6 +165,11 @@ class Engine:
     def _saved_share(self) -> float | None:
         value = self.stats.meta_get("share_until")
         return float(value) if isinstance(value, (int, float)) and value > self.clock() else None
+
+    def _set_token_end(self, ends: float | None) -> None:
+        """When the token in use stops working, as GitHub said with its last answer; None when it did not say."""
+        self.token_ends = ends
+        self.stats.meta_set("token_ends", ends)
 
     def needs_token(self) -> bool:
         return any(layer != "LK" for layer in self.settings.value("layers"))
@@ -257,10 +264,13 @@ class Engine:
                     os.environ.pop(name, None)
                 if gh is None:
                     self.controls.set_token(False)
+                    self._set_token_end(None)
                 else:
                     last = self._last_test
                     known = last is not None and last[0] == _digest(gh)
                     self.controls.set_token(True, last[1] if known else "untested", last[2] if known else None)
+                    if known or old is not None:             # else the app just started, most likely with the same token
+                        self._set_token_end(last[3] if known else None)
                     if known and last[1] == "accepted":
                         os.environ["GH_TOKEN"] = gh
                     self.event("info", "GitHub token set" if known else "GitHub token set, not tested yet", "", "network")
@@ -302,13 +312,15 @@ class Engine:
         now = self.clock()
         blocked = bool(result.pop("blocked", False))
         result.pop("calls_left", None)
+        ends = result.pop("ends", None)
         if state != "unreachable":
-            self._last_test = (_digest(token), state, now)
+            self._last_test = (_digest(token), state, now, ends)
             level = {"accepted": "ok", "rejected": "err", "too_powerful": "err"}[state]
             self.event(level, f"Token tested: {state.replace('_', ' ')}", "", "network")
             with self._life:
                 if self._gh_token is not None and _digest(self._gh_token) == _digest(token):
                     self.controls.set_token(True, state, now)
+                    self._set_token_end(ends)
                     if state == "accepted":
                         os.environ["GH_TOKEN"] = token
                     else:
@@ -1059,6 +1071,7 @@ class Engine:
             for name in ("GH_TOKEN", *TOKEN_ENV):
                 os.environ.pop(name, None)
             self.controls.set_token(False)
+            self._set_token_end(None)
         self.lan.set_token(None)
         self.gate.kick()
 
@@ -1093,7 +1106,7 @@ def _cold_status() -> str:
                      "upload_token": {"set": False, "state": "untested", "tested_at": None},
                      "uploading": False, "last_upload": None, "last_tag": None, "last_error": None},
         "tokens": {"github": {"set": False, "state": "untested", "tested_at": None}, "lan": {"set": False}},
-        "alerts": [], "health": {"last_error": None, "retries_today": 0, "uptime_s": 0},
+        "answers": [], "alerts": [], "health": {"last_error": None, "retries_today": 0, "uptime_s": 0},
         "device": {"power_save": False, "battery_optimized": False, "notifications_enabled": True,
                    "data_saver": False, "wifi_ip": None}})
 
