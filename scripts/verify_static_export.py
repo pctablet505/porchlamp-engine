@@ -1422,8 +1422,8 @@ def verify_chrome(db: Path, site: Path, *, log=print) -> dict:
     """Every page the site serves carries the one header, nav and footer (``web/app/components/chrome.js``, drawn at
     export by ``web/prerender.mjs``) for its kind and nav entry, from this database's snapshot; the snapshot values the
     chrome prints (hooks) equal the API's; one Content-Security-Policy, the same everywhere (``web/app/404.html``'s);
-    ``theme-init.js`` first in ``<head>``; and exactly the scripts its kind allows (``report_pages.PAGE_SCRIPTS``),
-    with no inline script but JSON-LD. ``{"checked", "pages", "errors"}``."""
+    ``theme-init.js`` first in ``<head>``; exactly the scripts its kind allows (``report_pages.PAGE_SCRIPTS``),
+    with no inline script but JSON-LD; and no link to an address the site has retired. ``{"checked", "pages", "errors"}``."""
     from porchlamp.serve import report_pages as rp
 
     ledger = _Ledger()
@@ -1433,6 +1433,7 @@ def verify_chrome(db: Path, site: Path, *, log=print) -> dict:
     [snapshot] = _api_answers(db, "/v1/porchlamp/snapshot")
     sid = snapshot["snapshot_id"]
     pages = _page_kinds(site, sid)
+    retired = tuple(_export_static().retired_paths().values())
     policy = _CSP.findall((REPO_ROOT / "web" / "app" / "404.html").read_text(encoding="utf-8"))
     nav_label = html.escape(rp.copy_js_string("PRIMARY_NAV_LABEL"))
     expected_hooks = {
@@ -1472,8 +1473,10 @@ def verify_chrome(db: Path, site: Path, *, log=print) -> dict:
             end = text.find(closing, start) if start >= 0 else -1
             inner = text[start + len(opening) : end] if end >= 0 else None
             ledger.equal(f"{rel} {name} is chrome.js's", inner, want[name])
-        hooks = [hook for hook in read_page(text).hooks if hook[0].split(".")[0] in ("header", "footer")]
+        read = read_page(text)
+        hooks = [hook for hook in read.hooks if hook[0].split(".")[0] in ("header", "footer")]
         _compare_hooks(ledger, rel, hooks, expected_hooks)
+        ledger.equal(f"{rel} links to retired addresses", [link for link in read.links if link.startswith(retired)], [])
         ledger.equal(f"{rel} Content-Security-Policy", _CSP.findall(text), policy)
         head = text[: text.find("</head>")]
         theme = head.find('<script src="/theme-init.js"></script>')

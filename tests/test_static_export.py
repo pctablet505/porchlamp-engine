@@ -203,7 +203,7 @@ def test_the_export_keeps_a_page_at_every_retired_address(site):
         assert address not in listed, address
 
 
-def test_the_checker_sees_a_retired_address_without_its_page_and_a_changed_matrix_file(site, tmp_path):
+def test_the_checker_sees_a_retired_address_without_its_page_or_with_a_link_and_a_changed_matrix_file(site, tmp_path):
     db, out = site
     broken = tmp_path / "site"
     shutil.copytree(out, broken)
@@ -212,8 +212,11 @@ def test_the_checker_sees_a_retired_address_without_its_page_and_a_changed_matri
     (broken / "matrix" / "index.html").unlink()
     page = broken / "compare" / "index.html"
     page.write_text(page.read_text(encoding="utf-8").replace('href="https://porchlamp.org/"', 'href="https://porchlamp.org/compare/"'), encoding="utf-8")
+    home = broken / "index.html"
+    home.write_text(home.read_text(encoding="utf-8").replace("</main>", '<a href="/compare/?cmp=a/b">Compare</a></main>'), encoding="utf-8")
     errors = verify_static_export.verify_chrome(db, broken, log=quiet)["errors"]
-    assert [error.split(":")[0] for error in errors] == ["matrix/index.html is missing", "compare/index.html canonical"], errors
+    assert [error.split(":")[0] for error in errors] == [
+        "index.html links to retired addresses", "matrix/index.html is missing", "compare/index.html canonical"], errors
     # matrix.json is published (llms.txt names it) and no page reads it: the checker compares the file itself
     matrix = broken / "data" / SNAPSHOT_ID / "matrix.json"
     matrix.write_text(json.dumps({**json.loads(matrix.read_text(encoding="utf-8")), "excluded_count": -1}), encoding="utf-8")
