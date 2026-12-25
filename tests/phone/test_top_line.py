@@ -117,7 +117,7 @@ def test_a_run_that_has_used_nothing_yet_says_nothing_about_it(tmp_path):
 
 
 HOLDS = [
-    ({"battery_pct": 19, "charging": False}, "the battery is at 19%. It carries on by itself at 25%."),
+    ({"battery_pct": 19, "charging": True}, "the battery is at 19%. It carries on by itself at 25%."),
     ({"temp_c": 41.0}, "the phone is too warm (41\u00a0\u00b0C). It carries on by itself below 37\u00a0\u00b0C."),
     ({"network": "none", "wifi_ip": None},
      "there is no Wi-Fi, and mobile data is off. It carries on by itself when Wi-Fi is back."),
@@ -132,6 +132,31 @@ def test_a_hold_that_ends_by_itself_is_resting_not_an_alarm(tmp_path, facts, why
     assert s["state"] in ("paused", "waiting")                               # the app's wake lock goes by this
     assert s["headline"] == "Collecting, day 4 of about\u00a014" and s["alerts"] == []
     assert answers(r)[0] == "Yes, but resting: " + why
+
+
+def test_a_low_battery_without_a_charger_asks_for_one_and_makes_no_sound(tmp_path):
+    """It cannot climb back to 25% by itself, so "Nothing for you to do" is not true: 12 times in December 2026."""
+    r = settled(tmp_path)
+    r.eng.gate.touch_progress()
+    r.eng.update_device(json.dumps({**WIFI, "battery_pct": 19, "charging": False}))
+    s = r.status()
+    assert (s["headline"], s["detail"]) == ("Plug this phone in", "The battery is at 19%. Collecting carries on by itself at 25%.")
+    assert [(a["id"], a["level"]) for a in s["alerts"]] == [("plug_in", "info")]     # only "attention" makes a sound
+    assert answers(r)[0] == "No. It is waiting. This is day 4 of about\u00a014."
+    r.clock.advance(24.1 * 3600)
+    assert [(a["id"], a["level"]) for a in r.status()["alerts"]] == [("plug_in", "attention")]     # one message after a day
+    r.eng.update_device(json.dumps({**WIFI, "battery_pct": 21, "charging": True}))
+    r.eng.gate.touch_progress()
+    s = r.status()
+    assert s["headline"] == "Collecting, day 5 of about\u00a014" and s["alerts"] == []
+
+
+def test_something_else_to_do_comes_before_the_charger(tmp_path):
+    r = settled(tmp_path)
+    r.eng.controls.set_token(True, "rejected", T0)
+    r.eng.update_device(json.dumps({**WIFI, "battery_pct": 19, "charging": False}))
+    s = r.status()
+    assert [a["id"] for a in s["alerts"]] == ["token_rejected", "plug_in"] and s["headline"] == "Put in a new GitHub token"
 
 
 def test_the_hourly_limit_and_a_slow_network_are_resting_too(tmp_path):

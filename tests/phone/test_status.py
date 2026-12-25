@@ -463,7 +463,7 @@ def test_battery_heat_and_disk_pauses_have_their_numbers_their_override_and_thei
     rig.eng.update_device(json.dumps({**WIFI, "battery_pct": 18, "charging": False}))
     s = rig.status()
     assert s["state"] == "paused" and s["reason"]["code"] == "battery" and s["reason"]["override"] == "battery"
-    assert "the battery is at 18%. It carries on by itself at 25%." in running(s)
+    assert s["headline"] == "Plug this phone in" and s["detail"].startswith("The battery is at 18%.") and "waiting" in running(s)
     assert s["cycle"]["steps"][0]["state"] == "paused"
     rig.eng.override("battery", True)
     assert rig.status()["state"] == "working"

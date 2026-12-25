@@ -508,6 +508,12 @@ def _alerts(e: Any, now: float, state: str, code: str | None, free_gb: float, ru
     if code == "disk_low":
         add("disk_low", "attention", "Free some space on this phone",
             f"Only {free_gb:.1f} GB is left, so collecting waits. It carries on by itself above 3 GB.")
+    quiet_since = max(e.last_progress_ts(), run.opened or 0.0)
+    quiet = run.opened is not None and state != "paused_by_user" and busy and now - quiet_since >= HELD_AFTER_S
+    facts = e.controls.facts()
+    if code == "battery" and not facts.get("charging"):        # the one rest that does not end by itself
+        add("plug_in", "attention" if quiet else "info", "Plug this phone in",      # Android warns of a low battery itself
+            f"The battery is at {facts.get('battery_pct')}%. Collecting carries on by itself at {s['battery_pause_pct'] + 5}%.")
     if e.stuck and busy:
         add("stuck", "attention", "No progress for 25 minutes",
             "The collector restarted itself, and still nothing comes in. Tap Try again.")
@@ -518,8 +524,7 @@ def _alerts(e: Any, now: float, state: str, code: str | None, free_gb: float, ru
     if (state in ("first_run", "attention") and e.no_candidates()) or code == "no_candidates":
         add("no_candidates", "info" if state == "first_run" else "attention", "No repo list yet",
             "Send the list from the workstation, then it starts.")
-    quiet_since = max(e.last_progress_ts(), run.opened or 0.0)
-    if run.opened is not None and not out and state != "paused_by_user" and busy and now - quiet_since >= HELD_AFTER_S:
+    if quiet and not out:
         why = hold or "GitHub does not answer."
         add("held", "attention", "Nothing collected for a\u00a0day",
             f"{why[0].upper()}{why[1:]} Nothing has come in since {day_month(quiet_since)}, {clock_text(quiet_since)}.")
@@ -564,7 +569,7 @@ def _answers(e: Any, now: float, state: str, layer: str | None, idx: int, n_step
         running = f"No. You {'stopped' if state == 'stopped' else 'paused'} it.{on_day}"
     elif told in ("stuck", "repeated_errors"):
         running = f"It keeps trying.{on_day}"
-    elif told == "no_candidates" or (going and told in ("held", "no_token", "token_rejected", "token_too_powerful", "disk_low")):
+    elif told == "no_candidates" or (going and told in ("held", "plug_in", "no_token", "token_rejected", "token_too_powerful", "disk_low")):
         running = f"No. It is waiting.{on_day}"
     elif going:
         yes = f"Yes, {run.which_day}" if told else "Yes"                    # the top line has the day when nothing is to do
@@ -639,7 +644,7 @@ def build(e: Any) -> dict[str, Any]:
     state, code, headline, detail, reason_text = _state(e, reason, rate, layer, run)
     hold = _hold(e, now, reason, rate, s, facts) if run.opened is not None else ""
     alerts = _alerts(e, now, state, code, free_gb, run, hold)
-    top = next((a for a in alerts if a["level"] == "attention" and a["id"] not in UPLOAD_ALERTS), None)
+    top = next((a for a in alerts if a["id"] not in UPLOAD_ALERTS), None)
     if top is not None and state not in ("first_run", "paused_by_user", "stopped"):
         headline, detail = top["title"], top["text"]
 
