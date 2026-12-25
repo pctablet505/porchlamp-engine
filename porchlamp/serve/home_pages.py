@@ -87,6 +87,7 @@ class HomeFacts:
     report_csv: str
     lens_weights: Mapping[str, str]  # lens -> "responsiveness 35%, ..."
     rows: tuple[Row, ...]
+    listed: tuple[tuple[str, str], ...]  # the first projects of the home's own list, (owner, name)
     ecosystem_pages: tuple[tuple[str, str, str], ...]  # (ecosystem code, address, plain name), the route table's order
     lens_pages: tuple[tuple[str, str, str], ...]  # (lens code, address, phrase), likewise
     preset_rows: int  # the rows an ecosystem or lens page shows first
@@ -140,9 +141,11 @@ def preset_pages(routes: Sequence[Mapping[str, Any]]) -> tuple[tuple, tuple, int
 
 
 def home_facts(snapshot: Mapping[str, Any], methodology: Mapping[str, Any], report: Mapping[str, Any],
-               rows: Sequence[Mapping[str, Any]], routes: Sequence[Mapping[str, Any]]) -> HomeFacts:
+               rows: Sequence[Mapping[str, Any]], listed: Sequence[Mapping[str, Any]],
+               routes: Sequence[Mapping[str, Any]]) -> HomeFacts:
     """What the generated texts state, from the snapshot, the methodology, the report (``report.json``), the
-    balanced leaderboard's first rows and the route table (``web/app/routes.js``, for the list pages)."""
+    balanced leaderboard's first rows, the first rows the home lists (``listed``: the share answered, largest first)
+    and the route table (``web/app/routes.js``, for the list pages)."""
     if report.get("snapshot_id") != snapshot["snapshot_id"]:
         raise ReportError("report.json is for another snapshot than snapshot.json")
     names = copy_js_map("PARAM_NAMES")
@@ -176,7 +179,7 @@ def home_facts(snapshot: Mapping[str, Any], methodology: Mapping[str, Any], repo
         report_latest=f"{SITE}{report['urls']['latest']}", report_frozen=f"{SITE}{report['urls']['frozen']}",
         report_csv=f"{SITE}{report['urls']['csv']}",
         lens_weights={code: lens_weights_text(methodology, code) for code, _path, _phrase in lens_pages},
-        rows=tuple(top),
+        rows=tuple(top), listed=tuple((row["owner"], row["name"]) for row in listed[:TOP_LISTED]),
         ecosystem_pages=ecosystem_pages, lens_pages=lens_pages, preset_rows=preset_rows,
     )
 
@@ -197,7 +200,7 @@ def home_description(f: HomeFacts) -> str:
 
 def home_jsonld(f: HomeFacts, title: str) -> dict:
     """The home's structured data: the creator, the site (no search action: ``/?q=`` needs JavaScript to answer), the
-    page (about the report's Dataset) and the top ranked projects, each at its own page."""
+    page (about the report's Dataset) and the first projects the page lists, each at its own page."""
     return {
         "@context": "https://schema.org",
         "@graph": [
@@ -224,15 +227,11 @@ def home_jsonld(f: HomeFacts, title: str) -> dict:
             },
             {
                 "@type": "ItemList", "@id": f"{SITE}/#top-repositories",
-                "name": f"Top {TOP_LISTED} open-source projects by Porchlamp score (balanced lens, snapshot {f.snapshot_id})",
-                "numberOfItems": len(f.rows[:TOP_LISTED]), "itemListOrder": "https://schema.org/ItemListOrderDescending",
+                "name": f"Open-source projects by the share of outside pull requests they answer within two weeks (snapshot {f.snapshot_id})",
+                "numberOfItems": len(f.listed), "itemListOrder": "https://schema.org/ItemListOrderDescending",
                 "itemListElement": [
-                    {
-                        "@type": "ListItem", "position": i,
-                        "name": f"{r.owner}/{r.name} ({r.ecosystem}) — Porchlamp {r.score}, Tier {r.tier}, {r.quadrant}",
-                        "url": project_url(r.owner, r.name),
-                    }
-                    for i, r in enumerate(f.rows[:TOP_LISTED], 1)
+                    {"@type": "ListItem", "position": i, "name": f"{owner}/{name}", "url": project_url(owner, name)}
+                    for i, (owner, name) in enumerate(f.listed, 1)
                 ],
             },
         ],
@@ -241,7 +240,7 @@ def home_jsonld(f: HomeFacts, title: str) -> dict:
 
 def home_page(template: str, f: HomeFacts) -> str:
     """``web/app/index.html`` with this snapshot's description and structured data; ``web/prerender.mjs`` then draws the
-    header, nav, footer and the ranked view (the findings line and the first page of rows) into it."""
+    header, nav, footer and the ranked view (the first page of rows) into it."""
     found = re.findall(r'<meta name="description" content="[^"]*">', template)
     titles = re.findall(r"<title>([^<]*)</title>", template)
     if len(found) != 1 or len(titles) != 1:
@@ -294,12 +293,13 @@ def llms_txt(
         "",
         "## One page per ranked project (readable without JavaScript)",
         f"To check a project, open {SITE}/projects/<owner>/<name>/ (lower case).",
-        "Each page opens with the project's median time to a first human reply to an outside pull request, the share that "
-        f"got no reply within {f.deadline_days} days, and its rank overall and for first-time contributors. Example: "
+        f"Each page opens with the share of outside pull requests a person answered within {f.deadline_days} days, then the "
+        "median time to a first reply and the project's rank overall and for first-time contributors. Example: "
         f"[{top.owner}/{top.name}]({project_url(top.owner, top.name)})",
         "",
         "## Ecosystem and lens pages (readable without JavaScript)",
-        f"Each page lists the top {f.preset_rows} projects of its cut, with score and tier, and each name opens that project's page.",
+        f"Each page lists {f.preset_rows} projects of its cut with the share of pull requests each one answers, and each name "
+        "opens that project's page.",
         *(f"- [{name} open source projects to contribute to]({SITE}{path})" for _code, path, name in f.ecosystem_pages),
         *(f"- [Open-source projects for {phrase}]({SITE}{path})" for _code, path, phrase in f.lens_pages),
         "",

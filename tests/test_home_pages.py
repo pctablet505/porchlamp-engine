@@ -64,12 +64,13 @@ def test_the_generated_home_is_verified_and_reads_without_javascript(built, repo
         "https://github.com/pctablet505/open-source-projects-to-contribute-to",
     ]
     assert all(re.fullmatch(r"https://porchlamp\.org/projects/[a-z0-9._-]+/[a-z0-9._-]+/", i["url"]) for i in graph[3]["itemListElement"])
-    # what a reader without JavaScript gets: the finding, the first page of rows, and the ten landing pages by address
+    # what a reader without JavaScript gets: the question, the first page of rows, and the ten landing pages by address
     shown = visible_text(text)
-    assert report_pages.copy_js_string("FINDINGS_LINE") in shown
+    assert report_pages.copy_js_string("HOME_QUESTION") in shown
     assert "More than 1 in" not in shown and 'href="/black-holes/"' not in text
-    assert re.search(r'<a href="/first-pull-requests/"[^>]*>Read the report</a>', text)
-    assert len(verify_static_export.keyed_items(text, "tr")) == home_pages.TOP_ROWS
+    rows = verify_static_export.keyed_items(text, "tr")
+    assert len(rows) == home_pages.TOP_ROWS
+    assert [i["name"] for i in graph[3]["itemListElement"]] == [f"{owner}/{name}" for owner, name in rows[: home_pages.TOP_LISTED]]
     links = re.findall(r'href="([^"]*)"', text)
     assert all(path in links for path in LANDING_PATHS), [p for p in LANDING_PATHS if p not in links]
     assert not any(re.match(r"\.?/?\?(persona|eco|tab|repo)=", href) for href in links)
@@ -99,7 +100,7 @@ def test_the_generated_home_is_verified_and_reads_without_javascript(built, repo
     data = site / "data" / SNAPSHOT
     load = lambda name: json.loads((data / name).read_text(encoding="utf-8"))  # noqa: E731
     facts = home_pages.home_facts(load("snapshot.json"), load("methodology.json"), load("report.json"),
-                                  load("leaderboard-balanced.json")["rows"], routes)
+                                  load("leaderboard-balanced.json")["rows"], [], routes)
     without_optional = home_pages.llms_txt(facts, first_pull_requests=False, latest_pointer=False, repos_index=False, issues_page=False)
     assert "https://porchlamp.org/data/latest.json" not in without_optional
     assert f"https://porchlamp.org/data/{SNAPSHOT}/repos-index.json" not in without_optional
@@ -119,7 +120,8 @@ def test_the_generated_texts_state_the_snapshots_own_counts_and_rows(built):
     site = built[0]
     data = site / "data" / SNAPSHOT
     counts = json.loads((data / "snapshot.json").read_text(encoding="utf-8"))["counts"]
-    rows = json.loads((data / "leaderboard-balanced.json").read_text(encoding="utf-8"))["rows"][: home_pages.TOP_ROWS]
+    board = json.loads((data / "leaderboard-balanced.json").read_text(encoding="utf-8"))
+    rows = board["rows"][: home_pages.TOP_ROWS]
     llms = (site / "llms.txt").read_text(encoding="utf-8")
     assert (f"{counts['rated']:,} projects are ranked under the balanced lens; {counts['gated']:,} are gated and "
             f"{counts['unrated']:,} unrated") in llms
@@ -133,8 +135,10 @@ def test_the_generated_texts_state_the_snapshots_own_counts_and_rows(built):
     for name, text in (("index.html", home), ("llms.txt", llms), ("feed.xml", feed)):
         assert f"ranks {counts['total']:,} " not in text, name
     assert f"measures {counts['total']:,} open-source projects" in _ld(home)["@graph"][2]["description"]
+    listed = [board["rows"][i] for i in board["orders"]["answered"][: home_pages.TOP_LISTED]]  # the order of the page's own rows
+    assert listed != rows[: home_pages.TOP_LISTED]
     assert [i["url"] for i in _ld(home)["@graph"][3]["itemListElement"]] == [
-        f"https://porchlamp.org/projects/{r['owner'].lower()}/{r['name'].lower()}/" for r in rows[: home_pages.TOP_LISTED]]
+        f"https://porchlamp.org/projects/{r['owner'].lower()}/{r['name'].lower()}/" for r in listed]
 
 
 _DIGIT = re.compile(r"\d")
@@ -148,16 +152,14 @@ def number_literals(text: str) -> list[str]:
     return _DIGIT.findall(_ONE_IN.sub("", text))
 
 
-def test_no_number_is_typed_into_the_home_template_or_the_finding_lines():
+def test_no_number_is_typed_into_the_home_template_or_the_finding_line():
     template = TEMPLATE.read_text(encoding="utf-8")
     assert number_literals(visible_text(template)) == []
     assert "ld+json" not in template and "seo-fallback" not in template
-    for name in ("FINDINGS_LINE", "WHY_FINDING_TEMPLATE"):
-        assert number_literals(report_pages.copy_js_string(name)) == [], name
-    # the check can fail: a planted count in the description, a planted share in the line
+    assert number_literals(report_pages.copy_js_string("WHY_FINDING_TEMPLATE")) == []
+    # the check can fail: a planted count in the description, a planted deadline in the line
     planted = template.replace('content="Porchlamp measures open-source', 'content="Porchlamp measures 11,000 open-source', 1)
     assert planted != template and number_literals(visible_text(planted)) == ["1", "1", "0", "0", "0"]
-    assert number_literals(report_pages.copy_js_string("FINDINGS_LINE").replace("most open source", "79% of open source", 1)) == ["7", "9"]
     assert number_literals(report_pages.copy_js_string("WHY_FINDING_TEMPLATE").replace("{deadline_days}", "14", 1)) == ["1", "4"]
 
 
@@ -196,17 +198,12 @@ def test_an_address_in_a_generated_file_that_the_export_lacks_is_named(built, re
     assert any(f"{rel} links https://porchlamp.org/method/, a file of the export" in e for e in errors), errors[:3]
 
 
-def test_a_wrong_finding_or_a_missing_row_on_the_home_is_named(built, report_record, tmp_path):
+def test_a_wrong_answer_or_a_missing_row_on_the_home_is_named(built, report_record, tmp_path):
     site, db, *_ = built
     copy_dir = _copy_site(site, tmp_path)
-    _plant(copy_dir, "index.html", "one person gives most of the first answers.</span>", "one person gives all of the first answers.</span>")
+    _plant(copy_dir, "index.html", "</b> answered within two weeks</div>", "9</b> answered within two weeks</div>")
     errors = _verify(db, copy_dir, report_record)["errors"]
-    assert any("home findings line" in e for e in errors), errors[:3]
-
-    copy_dir = _copy_site(site, tmp_path / "report-link")
-    _plant(copy_dir, "index.html", 'href="/first-pull-requests/" class="onboarding-link"', 'href="/black-holes/" class="onboarding-link"')
-    errors = _verify(db, copy_dir, report_record)["errors"]
-    assert any("home findings line links" in e for e in errors), errors[:3]
+    assert any("home cards say each project's answer" in e for e in errors), errors[:3]
 
     copy_dir = _copy_site(site, tmp_path / "rows")
     text = (copy_dir / "index.html").read_text(encoding="utf-8")
@@ -243,7 +240,7 @@ def test_a_wrong_value_in_the_data_the_export_read_is_named(built, report_record
     report["values"]["share"] = f"{float(report['values']['share']) + 0.1:.1f}"
     load = lambda name: json.loads((data / name).read_text(encoding="utf-8"))  # noqa: E731
     facts = home_pages.home_facts(load("snapshot.json"), load("methodology.json"), report, load("leaderboard-balanced.json")["rows"],
-                                  export_static.app_routes())
+                                  [], export_static.app_routes())
     (copy_dir / "llms.txt").write_text(
         home_pages.llms_txt(
             facts,

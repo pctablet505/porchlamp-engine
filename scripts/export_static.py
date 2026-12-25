@@ -766,9 +766,11 @@ def _write_home(out: Path, data: Path) -> None:
     def load(name: str) -> Any:
         return json.loads((data / name).read_text(encoding="utf-8"))
 
+    board = load("leaderboard-balanced.json")
+    listed = [board["rows"][i] for i in board["orders"]["answered"][: home_pages.TOP_LISTED]]  # the home's order
     try:
         f = home_pages.home_facts(load("snapshot.json"), load("methodology.json"), load("report.json"),
-                                  load("leaderboard-balanced.json")["rows"], app_routes())
+                                  board["rows"], listed, app_routes())
         (out / "index.html").write_text(home_pages.home_page((WEB_APP / "index.html").read_text(encoding="utf-8"), f), encoding="utf-8")
         (out / "llms.txt").write_text(
             home_pages.llms_txt(

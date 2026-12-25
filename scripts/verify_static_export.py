@@ -96,6 +96,8 @@ MUTANTS: tuple[tuple[str, str, str], ...] = (
      "(!present(eco) || row.ecosystem === eco)", "true"),
     ("sort order ignored",
      "const order = sort === null ? null : board.orders[sort];", "const order = null;"),
+    ("a project of the very name typed not first",
+     "if (typed !== null) matching.sort((x, y) => exact(x) - exact(y));", ""),
     ("not-ranked never truncated",
      "matching.slice(0, list.max_rows)", "matching.slice(0)"),
     ("not-ranked full list cut at max_rows",
@@ -321,6 +323,11 @@ def build_grid(
     for bad in ({"persona": "nope"}, {"sort": "stars"}, {"sort": "-nope", "persona": "nope"},
                 {"page": 0}, {"page_size": 1001}, {"page_size": 0}):
         _leaderboard(grid, bad)
+    # a search for a project by its own name, one that rows before it in the ranking contain too
+    names = [r["name"].lower() for r in grid.get(
+        "leaderboard", "fetchLeaderboard", [{"page_size": 1000}], "/v1/porchlamp/leaderboard", {"page_size": 1000})["data"]["rows"]]
+    contained = [n for i, n in enumerate(names) if any(n in other for other in names[:i]) and n not in names[:i]]
+    _leaderboard(grid, {"q": contained[-1] if contained else "x"})
     # the Compare screen's own two calls (app.js searchCompare/loadCompareRepo):
     _leaderboard(grid, {"q": "a", "page_size": 20})
     _leaderboard(grid, {"q": f"{repos[0][0]}/{repos[0][1]}" if repos else "x", "page_size": 1000})
@@ -1834,7 +1841,7 @@ def _project_copy() -> tuple[dict[str, Any], dict[str, dict[str, str]]]:
 
     words = {
         "units": rp.copy_js_map("PARAM_UNIT_WORDS"), "reply": rp.copy_js_map("REPLY_TIME_WORDS"),
-        "bands": rp.copy_js_map("COVERAGE_BAND_LABELS"), "pillars": list(rp.copy_js_map("PILLAR_NAMES")),
+        "bands": rp.copy_js_map("COVERAGE_BAND_LABELS"), "no_number": rp.copy_js_string("PROJECT_NUMBER_NONE"), "pillars": list(rp.copy_js_map("PILLAR_NAMES")),
         "lenses": list(rp.copy_js_map("PERSONA_NAMES")),
     }
     return words, {pid: rp.copy_js_map(name) for pid, name in _ENUM_LABELS.items()}
@@ -1898,6 +1905,37 @@ def _signed_js_fixed(value: float, places: int) -> str:
     return f"+{abs_text}" if value > 0 else f"-{abs_text}"
 
 
+def _answered(no_reply_share: float) -> str:
+    """The share answered, as every page prints it: what the printed percent without a reply leaves of 100."""
+    return f"{100 - _half_up(no_reply_share, 100)}%"
+
+
+def _expected_number_hooks(detail: dict, evidence: Optional[list[dict]]) -> dict[str, str]:
+    """The number a project's page opens with: the share of its counted pull requests answered within the deadline, how
+    many were counted, the wait where one is measured, and what became of newcomers' pull requests where ten or more
+    were merged or closed. A project left out as unanswered has the share in its own record. Empty without a share."""
+    rows = {row["param_id"]: row for row in evidence or [] if not row["unmeasured_reason"] and row["value"] is not None}
+    share, reply, fresh = (rows.get(pid) for pid in ("gr14_ghost_rate", "ttfhr_hours", "mr_first_rate"))
+    left_out = detail.get("black_hole_evidence")
+    if not any(row["param_id"] == "gr14_ghost_rate" for row in evidence or []) and left_out:
+        share = {"value": left_out["unanswered_share"], "n": left_out["population_n"]}
+    if share is None:
+        return {}
+    hooks = {"number.answered": _answered(share["value"]), "number.count": f"{share['n']:,}"}
+    if reply:
+        hooks["number.reply_time"] = _reply_time(reply["value"])
+    if fresh and fresh["n"] >= 10:
+        merged = _half_up(fresh["value"] * fresh["n"], 1)
+        hooks |= {"number.newcomers_merged": f"{merged:,}", "number.newcomers_closed": f"{fresh['n'] - merged:,}"}
+    return hooks
+
+
+def _check_fold(ledger: "_Ledger", who: str, main: str, opens_with: str) -> None:
+    """One closed fold, and what the page opens with stands before it."""
+    ledger.equal(f"{who} has one fold, closed", re.findall(r"<details[^>]*>", main), ['<details class="project-more">'])
+    ledger.contains(f"{who} opens with its answer", main.split("<details")[0], opens_with)
+
+
 def _expected_project_hooks(
     detail: dict, evidence: Optional[list[dict]], standings: Optional[dict[str, tuple[Optional[int], int, Optional[str]]]],
     similar: Optional[list[dict]], answer: Optional[str], words: dict[str, Any], labels: dict[str, dict[str, str]],
@@ -1909,7 +1947,7 @@ def _expected_project_hooks(
     lens), its similar projects and its answer (None where the record has none). ``mode`` is "page" or "panel"; only
     the page prints the snapshot date."""
     ranked = bool(detail["eligible"] and detail["rated"])
-    hooks = {"detail.snapshot_id": detail["snapshot_id"]}
+    hooks = {"detail.snapshot_id": detail["snapshot_id"], **_expected_number_hooks(detail, evidence)}
     if mode == "page":
         hooks["detail.snapshot_date"] = _long_date(detail["snapshot_id"])
     if answer is not None:
@@ -1937,8 +1975,6 @@ def _expected_project_hooks(
         reply, ghost = (by_id.get(pid) for pid in ("ttfhr_hours", "gr14_ghost_rate"))
         if reply and not reply["unmeasured_reason"] and reply["value"] is not None:
             hooks["facts.reply_time"] = _key_fact_reply(reply["value"], words["reply"])
-            hooks["number.reply_time"] = _reply_time(reply["value"])
-            hooks["number.count"] = f"{reply['n']:,}"
         if ghost and not ghost["unmeasured_reason"] and ghost["value"] is not None:
             hooks["facts.no_reply_share"] = f"{_half_up(ghost['value'], 100)}%"
         if standings:
@@ -2145,7 +2181,8 @@ def _verify_stub(
     ledger.equal(f"{rel} h1", [heading for tag, heading in page.headings if tag == "h1"], [key])
     levels = [int(tag[1]) for tag, _ in page.headings]
     ledger.equal(f"{rel} no heading level skipped", all(b <= a + 1 for a, b in zip(levels, levels[1:])), True)
-    ledger.equal(f"{rel} no collapsed section", "<details" in main, False)
+    told = code == "black_hole" and bool(detail.get("black_hole_evidence"))
+    _check_fold(ledger, rel, main, 'data-v="number.answered"' if told else '<p class="gate-banner project-gate">')
     for missing in sorted({"evidence", "correction"} - page.ids):
         ledger.errors.append(f"{rel}: no element with id {missing!r}")
     bucket = _export_static().bucket_of(owner, name)
@@ -2405,11 +2442,12 @@ def verify_projects(db: Path, site: Path, *, evidence_files: Any = None, previou
         if found_bad:
             ledger.errors.append(f"{who}: the page prints {found_bad.group(0)!r}")
 
-        # the outline: one h1 (the project), no level skipped, nothing collapsed, the anchors links into the page use
+        # the outline: one h1 (the project), no level skipped, one fold after the answer, the anchors links into the page use
         ledger.equal(f"{who} h1", [heading for tag, heading in page.headings if tag == "h1"], [key])
         levels = [int(tag[1]) for tag, _ in page.headings]
         ledger.equal(f"{who} no heading level skipped", all(b <= a + 1 for a, b in zip(levels, levels[1:])), True)
-        ledger.equal(f"{who} no collapsed section", "<details" in main, False)
+        none = f'<p class="project-number-value">{html.escape(words["no_number"])}</p>'
+        _check_fold(ledger, who, main, 'data-v="number.answered"' if _expected_number_hooks(detail, evidence) else none)
         anchors = {"answer", "key-facts", "rating", "pillars", "parameters", "lenses", "evidence", "correction", "similar"}
         anchors |= {f"parameters-{row['pillar']}" for row in evidence}
         if repo_starter:
@@ -2528,8 +2566,7 @@ def _section_after(page: str, ident: str) -> str:
 _PROJECT_ADDRESS = re.compile(r"https://porchlamp\.org/projects/([a-z0-9._-]+)/([a-z0-9._-]+)/")
 
 
-#: The report values the app's finding lines print (copy.js ``FINDINGS_LINE`` and the methodology's Finding), each in a
-#: hook of the report view's own id.
+#: The report values the methodology's Finding prints, each in a hook of the report view's own id.
 _FINDING_SLOTS = ("one_in", "deadline_days")
 
 
@@ -2565,8 +2602,8 @@ def verify_home(db: Path, site: Path, *, report: Optional[dict], log=print) -> d
     - ``llms.txt`` and ``feed.xml`` are byte for byte what the generators write from those facts.
     - The home page is byte for byte what ``web/prerender.mjs`` draws into the generated head (its description and
       JSON-LD) from those facts: the header, nav and footer, and the ranked view.
-    - Read without JavaScript (Python's HTML parser), the page holds the findings line with the report's values and the
-      first page of rows, in rank order, each linking its project's page.
+    - Read without JavaScript (Python's HTML parser), the page holds the first page of rows, the largest share answered
+      first, each linking its project's page.
     - The JSON-LD has no SoftwareApplication, no Dataset and no search action; its page is about the report's Dataset;
       every ItemList address is a project page of this export.
     ``{"checked", "rows", "errors"}``."""
@@ -2580,10 +2617,11 @@ def verify_home(db: Path, site: Path, *, report: Optional[dict], log=print) -> d
     text = home.read_text(encoding="utf-8")
     template = (REPO_ROOT / "web" / "app" / "index.html").read_text(encoding="utf-8")
     page_size = hp.TOP_ROWS
-    snapshot, methodology, board = _api_answers(
-        db, "/v1/porchlamp/snapshot", "/v1/porchlamp/methodology", f"/v1/porchlamp/leaderboard?persona=balanced&page=1&page_size={page_size}")
+    first_page = f"/v1/porchlamp/leaderboard?persona=balanced&page=1&page_size={page_size}"
+    snapshot, methodology, ranking, board = _api_answers(
+        db, "/v1/porchlamp/snapshot", "/v1/porchlamp/methodology", first_page, f"{first_page}&sort={_DEFAULT_SORT}")
     export_static = _export_static()
-    facts = hp.home_facts(snapshot, methodology, report, board["rows"], export_static.app_routes())
+    facts = hp.home_facts(snapshot, methodology, report, ranking["rows"], board["rows"], export_static.app_routes())
     sid = snapshot["snapshot_id"]
 
     # the generated files, re-generated here; every address they give is a file of this export
@@ -2630,24 +2668,16 @@ def verify_home(db: Path, site: Path, *, report: Optional[dict], log=print) -> d
     ledger.equal("index.html is what the prerender draws into the generated head from the facts worked out here (bytes)",
                  again == text, True)
 
-    # read without JavaScript: the findings line and the first page of rows
+    # read without JavaScript: the first page of rows, each with its answer
     view = _home_view(text) or ""
     page = read_page(view)
-    template = rp.copy_js_string("FINDINGS_LINE")
-    slots = [key for key in _FINDING_SLOTS if "{" + key + "}" in template]
-    findings = [(ident, value) for ident, value in page.hooks if ident in _FINDING_SLOTS]
-    _compare_hooks(ledger, "home findings line", findings, {key: report["values"][key] for key in slots})
-    line = re.search(r'<span data-findings-text="true">(.*?)</span> <a\b', view, re.S)
-    filled = hp.fill(template, {key: report["values"][key] for key in slots})
-    ledger.equal("home findings line", _plain(line.group(1)) if line else None, filled)
-    target = re.search(r'<a href="([^"]*)" class="onboarding-link" data-findings-link="true">', view)
-    ledger.equal("home findings line links the current report", target.group(1) if target else None, rp.copy_js_string("REPORT_PAGE_HREF"))
     table = re.search(r'<tbody data-leaderboard-tbody="true"[^>]*>(.*?)</tbody>', view, re.S)
     shown = keyed_items(table.group(1) if table else "", "tr")
     first = [(r["owner"], r["name"]) for r in board["rows"]]
-    ledger.equal(f"home table rows are the first {page_size} of the balanced leaderboard, in rank order", shown, first)
+    ledger.equal(f"home table rows are the first {page_size}, the largest share answered first", shown, first)
     cards = keyed_items(view, "div", "leaderboard-card")
     ledger.equal("home cards are the same rows", cards, first)
+    ledger.equal("home cards say each project's answer", _card_answers(view), [_expected_card(r, top=False) for r in board["rows"]])
     for owner, name in first:
         ledger.equal(f"home links {owner}/{name}'s page", f"/projects/{owner.lower()}/{name.lower()}/" in page.links, True)
     for slug in (*rp.ECOSYSTEM_SLUGS.values(), *rp.LENS_SLUGS.values()):
@@ -2670,12 +2700,14 @@ def verify_home(db: Path, site: Path, *, report: Optional[dict], log=print) -> d
     webpage = next((n for n in graph if n["@type"] == "WebPage"), {})
     ledger.equal("home WebPage relatedLink", webpage.get("relatedLink"), [rp.GITHUB_REPO, rp.ENGINE_REPO, rp.CHECK_REPO_URL, rp.LIST_REPO_URL])
     ledger.equal("home WebPage about names the report's Dataset @id", webpage.get("about"), {"@id": dataset_ids[0]} if dataset_ids else None)
-    for item in next((n for n in graph if n["@type"] == "ItemList"), {}).get("itemListElement", []):
+    items = next((n for n in graph if n["@type"] == "ItemList"), {}).get("itemListElement", [])
+    ledger.equal("home ItemList is the first projects the page lists", [i.get("name") for i in items], [f"{o}/{n}" for o, n in first[: hp.TOP_LISTED]])
+    for item in items:
         match = _PROJECT_ADDRESS.fullmatch(item.get("url", ""))
         ledger.equal(f"home ItemList address {item.get('url')} has a page in the export",
                      bool(match) and (site / "projects" / match.group(1) / match.group(2) / "index.html").is_file(), True)
 
-    log(f"verify: home page: {len(shown)} rows and {len(cards)} cards, the findings line, the head and the JSON-LD; "
+    log(f"verify: home page: {len(shown)} rows and {len(cards)} cards, the head and the JSON-LD; "
         f"re-drawn from the facts worked out here {'byte-identical' if again == text else 'DIFFERENT'}; llms.txt and "
         f"feed.xml re-generated; checked {ledger.checked} values")
     _log_mismatches(log, "HOME", ledger.errors)
@@ -2686,17 +2718,22 @@ def verify_home(db: Path, site: Path, *, report: Optional[dict], log=print) -> d
 TITLE_MAX, DESCRIPTION_MAX = 70, 155
 
 
+#: The order of a list that names none (web/app/state.js ``DEFAULT_SORT``): the largest share answered first.
+_DEFAULT_SORT = "answered"
+
+
 def _preset_request(route: dict, address: str) -> dict[str, Any]:
     """The leaderboard request a preset's address names: its fixed fields over its defaults over the app's own
-    (balanced, every ecosystem, the ranking's order, page 1, 20 a page)."""
+    (balanced, every ecosystem, the share answered, page 1, 20 a page)."""
     fixed, defaults = route.get("fixed") or {}, route.get("defaults") or {}
+    sort = fixed.get("sort") or defaults.get("sort") or _DEFAULT_SORT
     page = 1
     if "{page}" in route["path"]:
         found = re.fullmatch(re.escape(route["path"]).replace(r"\{page\}", r"(\d+)"), address)
         page = int(found.group(1))
     return {
         "persona": fixed.get("persona") or "balanced", "eco": fixed.get("eco"),
-        "sort": None if fixed.get("sort") in (None, "rank") else fixed["sort"], "page": page,
+        "sort": None if sort == "rank" else sort, "page": page,
         "page_size": fixed.get("page_size") or defaults.get("page_size") or 20,
     }
 
@@ -2754,6 +2791,21 @@ def _expected_list_hooks(route: dict, request: dict, total: int, shown: list[dic
                           "list.deadline_days": str(record["values"]["deadline_days"]), "list.share": str(record["values"]["share"]),
                           "list.ecosystems_word": _NUMBER_WORDS[len(record["ecosystems"])]})
     return hooks
+
+
+def _card_answers(view: str) -> list[str]:
+    """The line under each card's name."""
+    return [_plain(m) for m in re.findall(r'<div class="leaderboard-card-replies">(.*?)</div>', view, re.S)]
+
+
+def _expected_card(row: dict, *, top: bool) -> str:
+    """The line a card says for ``row``: its share answered or that there is none; on a fastest list (``top``) after its wait."""
+    share = row["no_reply_14d_share"]
+    if share is None:
+        said = "No number: too few pull requests counted"
+    else:
+        said = f"{_answered(share)} answered" if top else f"{_answered(share)} answered within two weeks"
+    return f"{_reply_time(row['first_reply_hours'])} to a first reply \u00b7 {said}" if top else said
 
 
 def _cell_texts(fragment: str, cell: str) -> list[str]:
@@ -2867,13 +2919,17 @@ def verify_lists(db: Path, site: Path, *, report: Optional[dict], log=print) -> 
             ledger.equal(f"{address} table rows are the API's page", keyed_items(table.group(1) if table else "", "tr"), want)
             ledger.equal(f"{address} cards are the same rows", keyed_items(view, "div", "leaderboard-card"), want)
             replies = [pp.reply_time_text(r["first_reply_hours"]) if r["first_reply_hours"] is not None else "—" for r in shown]
-            shares = [pp.percent_text(r["no_reply_14d_share"]) if r["no_reply_14d_share"] is not None else "—" for r in shown]
+            shares = [_answered(r["no_reply_14d_share"]) if r["no_reply_14d_share"] is not None else "Too few to tell" for r in shown]
             got = _cell_texts(table.group(1) if table else "", "first_reply")
             ledger.equal(f"{address} first reply cells", [g[: len(w)] for g, w in zip(got, replies)] if len(got) == len(replies) else got, replies)
             if route.get("top"):
                 ledger.equal(f"{address} first reply cells show the sample",
                              all(f"{r['first_reply_n']:,} pull requests" in g for g, r in zip(got, shown)), True)
-            ledger.equal(f"{address} no reply cells", _cell_texts(table.group(1) if table else "", "no_reply_14d"), shares)
+            ledger.equal(f"{address} answered cells", _cell_texts(table.group(1) if table else "", "answered"), shares)
+            ledger.equal(f"{address} cards say each project's answer", _card_answers(view), [_expected_card(r, top=bool(route.get("top"))) for r in shown])
+            names = _cell_texts(table.group(1) if table else "", "repository")
+            ranks = [f"#{r['rank']}" if request["sort"] is None else "" for r in shown]
+            ledger.equal(f"{address} numbers its rows only in rank order", [(re.match(r"#\d+", n) or [""])[0] for n in names], ranks)
             # the values in hooks
             hooks = [(i, v) for i, v in read_page(view).hooks if i.startswith("list.")]
             hook_counts[route["id"]] = hook_counts.get(route["id"], 0) + len(hooks)
@@ -3128,7 +3184,7 @@ def _verify_hub_extras(
                 }
                 if want.get("median_no_reply_text") is not None:
                     expected_hooks["hub.median_no_reply"] = want["median_no_reply_text"]
-                if want.get("kind") == "fastest":
+                if want.get("kind") in ("fastest", "ecosystem"):  # not in rank order: no project "ranked first"
                     if want.get("fastest_repo"):
                         expected_hooks.update({
                             "hub.fastest_repo": want["fastest_repo"],
