@@ -172,8 +172,7 @@ class Engine:
         value = float(ends) if valid else None
         bound = digest if (value is not None and isinstance(digest, str) and digest) else None
         self.token_ends = value if bound is not None else None
-        self.stats.meta_set("token_ends", self.token_ends)
-        self.stats.meta_set("token_ends_digest", bound)
+        self.stats.meta_update({"token_ends": self.token_ends, "token_ends_digest": bound})
 
     def _saved_token_end(self, digest: str) -> float | None:
         """Saved expiration for ``digest``, or None if missing, unreadable, or bound to a different token."""
@@ -571,7 +570,7 @@ class Engine:
             days = self.settings.value("interval_days")
             self.event("info", "Started a new cycle", f"{days} days after the last one finished.")
             held = self.controls.evaluate()
-            if held is not None and held.code != "user":
+            if self.runstate.mode == "idle" and held is not None and held.code != "user":
                 self._say_reason(None, held)       # held from the start: not told while it was idle
         elif name == "step_start":
             self.event("ok", f"Started step {where}: {status_mod.STEP_PHRASE.get(layer, str(layer))}")
@@ -756,8 +755,11 @@ class Engine:
                    "network")
 
     def _reason_changed(self, old: Reason | None, new: Reason | None) -> None:
-        if (self.stopped or self.runstate.mode == "idle") and "user" not in {r.code for r in (old, new) if r}:
-            return      # nothing is running, so a low battery or a lost network paused nothing
+        if self.stopped or self.runstate.mode == "idle":
+            old = old if (old and old.code == "user") else None
+            new = new if (new and new.code == "user") else None
+            if old == new:
+                return      # nothing is running, so a low battery or a lost network paused nothing
         self._say_reason(old, new)
 
     def _say_reason(self, old: Reason | None, new: Reason | None) -> None:

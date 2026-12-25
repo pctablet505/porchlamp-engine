@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import tempfile
 import threading
@@ -178,6 +179,11 @@ class NetStats:
             self._meta[key] = value
             self._dirty = True
 
+    def meta_update(self, values: dict[str, Any]) -> None:
+        with self._lock:
+            self._meta.update(values)
+            self._dirty = True
+
     # ---- reading ------------------------------------------------------------------------------------------------
     @staticmethod
     def _total(entry: dict[str, Any], net: str) -> int:
@@ -203,7 +209,7 @@ class NetStats:
 
     def bytes_between(self, start: float, end: float) -> dict[str, int] | None:
         """The bytes of the days from ``start`` to ``end``; None when the counters do not reach back to the first one."""
-        if end < start:
+        if not (math.isfinite(start) and math.isfinite(end)) or end < start:
             return None
         first, last = day_of(start), day_of(end)
         with self._lock:

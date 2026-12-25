@@ -283,3 +283,35 @@ def test_legacy_unbound_token_ends_without_digest_is_invalidated_on_startup(tmp_
     assert restarted.eng.token_ends is None
     assert restarted.eng.stats.meta_get("token_ends") is None
     assert restarted.eng.stats.meta_get("token_ends_digest") is None
+
+
+def test_idle_pause_then_resume_with_latched_battery_hold_never_logs_battery_alarm(tmp_path):
+    """User pause -> resume while idle or stopped must not leak suppressed non-user hold warnings."""
+    r, _ = idle_rig(tmp_path)
+    r.eng.mark_copied()
+    r.eng.update_device(json.dumps({**WIFI, "battery_pct": 9}))
+    before = len(_texts(r))
+    r.eng.pause()
+    r.eng.resume()
+    added = _texts(r)[before:]
+    assert added == ["Paused by you", "Resumed"]
+    assert r.status()["state"] == "idle"
+
+
+def test_cycle_start_from_starting_mode_does_not_double_log_held_warning(tmp_path):
+    """First-cycle start from mode='starting' must not emit duplicate hold warnings."""
+    r = Rig(tmp_path)
+    r.free[0] = 1.2
+    before = len(_texts(r))
+    r.eng._notify("cycle_start")
+    added = [t for t in _texts(r)[before:] if "space" in t.lower()]
+    assert len(added) == 1
+
+
+def test_bytes_between_returns_none_for_non_finite_timestamps(tmp_path):
+    r = Rig(tmp_path)
+    now = r.clock()
+    assert r.eng.stats.bytes_between(float("nan"), now) is None
+    assert r.eng.stats.bytes_between(now, float("nan")) is None
+    assert r.eng.stats.bytes_between(float("-inf"), now) is None
+    assert r.eng.stats.bytes_between(now, float("inf")) is None
