@@ -64,8 +64,8 @@ def copied_by_the_computer(r: Rig, when: float) -> None:
 
 
 # ---- the first line of a run ----------------------------------------------------------------------------------------
-@pytest.mark.parametrize("day, line", [(0.01, "Collecting, day 1 of about 14"), (3.2, "Collecting, day 4 of about 14"),
-                                       (13.7, "Collecting, day 14 of about 14"), (15.5, "Collecting, day 16")])
+@pytest.mark.parametrize("day, line", [(0.01, "Collecting, day 1 of about\u00a014"), (3.2, "Collecting, day 4 of about\u00a014"),
+                                       (13.7, "Collecting, day 14 of about\u00a014"), (15.5, "Collecting, day 16")])
 def test_the_first_line_says_which_day_of_about_how_many(tmp_path, day, line):
     r = settled(tmp_path, day)
     s = r.status()
@@ -77,11 +77,11 @@ def test_the_length_comes_from_the_last_run_not_from_an_older_one(tmp_path):
     r = settled(tmp_path, 3.2, last_run_days=17.1)
     for name, when in (("L1.staged", 60), ("MAIN.done", 51), ("LK.staged", 51), ("LK.complete", 50)):
         retired(r, name, r.clock() - when * DAY)                              # the run before the last one: 10 days
-    assert r.status()["headline"] == "Collecting, day 4 of about 17"
+    assert r.status()["headline"] == "Collecting, day 4 of about\u00a017"
 
 
 def test_without_an_earlier_run_it_says_about_fourteen(tmp_path):
-    assert running(tmp_path, 1.0, last_run_days=None).status()["headline"] == "Collecting, day 2 of about 14"
+    assert running(tmp_path, 1.0, last_run_days=None).status()["headline"] == "Collecting, day 2 of about\u00a014"
 
 
 def test_a_last_run_without_the_first_step_has_no_known_start(tmp_path):
@@ -93,7 +93,7 @@ def test_a_last_run_without_the_first_step_has_no_known_start(tmp_path):
         retired(r, name, now - when * DAY)
     for name, when in (("MAIN.done", 32), ("LK.complete", 31.5)):
         retired(r, name, now - when * DAY, ".20261008T040406Z")
-    assert r.status()["headline"] == "Collecting, day 4 of about 14"
+    assert r.status()["headline"] == "Collecting, day 4 of about\u00a014"
 
 
 # ---- a run: the three answers ------------------------------------------------------------------------------------------
@@ -124,14 +124,14 @@ def test_a_hold_that_ends_by_itself_is_resting_not_an_alarm(tmp_path, facts, why
     r.eng.update_device(json.dumps({**WIFI, **facts}))
     s = r.status()
     assert s["state"] in ("paused", "waiting")                               # the app's wake lock goes by this
-    assert s["headline"] == "Collecting, day 4 of about 14" and s["alerts"] == []
+    assert s["headline"] == "Collecting, day 4 of about\u00a014" and s["alerts"] == []
     assert answers(r)[0] == "Yes, but resting: " + why
 
 
 def test_the_hourly_limit_and_a_slow_network_are_resting_too(tmp_path):
     r = settled(tmp_path)
     r.eng.gate._rates[0] = ("core", r.clock() + 2280)
-    assert r.status()["state"] == "waiting" and r.status()["headline"] == "Collecting, day 4 of about 14"
+    assert r.status()["state"] == "waiting" and r.status()["headline"] == "Collecting, day 4 of about\u00a014"
     assert answers(r)[0] == ("Yes, but resting: GitHub allows only so many requests an hour. "
                              f"It carries on by itself at {r.at(2280)}.")
     r.eng.gate._rates.clear()
@@ -156,9 +156,10 @@ def test_a_hold_is_a_message_only_when_it_lasted_a_day(tmp_path):
     r.clock.advance(0.2 * 3600)
     s = r.status()
     assert [(a["id"], a["level"]) for a in s["alerts"]] == [("held", "attention")]
-    assert s["headline"] == "Nothing collected for a day"
+    assert s["headline"] == "Nothing collected for a\u00a0day"
     assert s["detail"] == ("There is no Wi-Fi, and mobile data is off. It carries on by itself when Wi-Fi is back. "
                            "Nothing has come in since 12\u00a0October, 10:00.")
+    assert answers(r)[0] == "No. It is waiting. This is day 5 of about\u00a014."      # the reason is said once
     r.eng.gate.touch_progress()                                               # something came in again
     r.eng.update_device(json.dumps(WIFI))
     assert r.status()["alerts"] == []
@@ -171,7 +172,7 @@ def test_a_missing_repo_list_is_not_blamed_on_github(tmp_path):
     r.clock.advance(2 * DAY)
     s = r.status()
     assert [a["id"] for a in s["alerts"]] == ["no_candidates"] and s["headline"] == "No repo list yet"
-    assert answers(r)[0] == "No. It is waiting. This is day 6 of about 14."
+    assert answers(r)[0] == "No. It is waiting. This is day 6 of about\u00a014."
 
 
 def test_the_owners_own_pause_is_never_a_message(tmp_path):
@@ -180,7 +181,7 @@ def test_the_owners_own_pause_is_never_a_message(tmp_path):
     r.clock.advance(3 * DAY)
     s = r.status()
     assert s["headline"] == "Paused by you" and s["alerts"] == []
-    assert answers(r)[0] == "No. You paused it. This is day 7 of about 14."
+    assert answers(r)[0] == "No. You paused it. This is day 7 of about\u00a014."
 
 
 BLOCKED = {
@@ -202,7 +203,7 @@ def test_what_only_the_owner_can_fix_is_the_first_line_and_one_message(tmp_path,
     s = r.status()
     assert [(a["id"], a["level"]) for a in s["alerts"]] == [(alert, "attention")]
     assert (s["headline"], s["detail"]) == (line, s["alerts"][0]["text"]) == (s["alerts"][0]["title"], s["detail"])
-    assert "day 4 of about 14" in answers(r)[0] and answers(r)[1].startswith("Not yet.")
+    assert "day 4 of about\u00a014" in answers(r)[0] and answers(r)[1].startswith("Not yet.")
 
 
 # ---- nothing runs --------------------------------------------------------------------------------------------------------
@@ -241,9 +242,9 @@ def test_the_next_run_does_not_silently_forget_data_that_was_never_copied(tmp_pa
     s = r.status()
     assert s["state"] == "working" and s["headline"] == "Your turn: the data is ready"
     assert answers(r)[1].endswith("is still here, until this run replaces it.")
-    assert answers(r)[0] == "Yes, day 3 of about 14. It is on step 1 of 7: pull requests."
+    assert answers(r)[0] == "Yes, day 3 of about\u00a014. It is on step 1 of 7: pull requests."
     r.mark("L1.complete", r.clock())
-    assert r.status()["headline"] == "Collecting, day 3 of about 14" and r.status()["alerts"] == []
+    assert r.status()["headline"] == "Collecting, day 3 of about\u00a014" and r.status()["alerts"] == []
     old = datetime.fromtimestamp(began - 28 * DAY, timezone.utc)
     assert answers(r)[1].endswith(f"The data of {old.day}\u00a0{old:%B} was not copied, and this run replaces it.")
     copied_by_the_computer(r, began - 27 * DAY)
@@ -351,7 +352,7 @@ def test_a_token_that_ends_during_the_run_is_told_while_it_still_works(tmp_path)
     assert s["state"] == "working" and s["headline"] == "Put in a new GitHub token"
     assert s["detail"] == "The one on this phone ends on 17\u00a0October, before this run is done."
     r.eng.token_ends = r.clock() + 14 * DAY                                    # the run should be done three days earlier
-    assert r.status()["headline"] == "Collecting, day 4 of about 14"
+    assert r.status()["headline"] == "Collecting, day 4 of about\u00a014"
 
 
 def test_the_end_outlives_a_restart_and_goes_with_its_token(tmp_path):

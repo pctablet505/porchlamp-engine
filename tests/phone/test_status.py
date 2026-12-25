@@ -142,7 +142,7 @@ def test_working_numbers_are_measured_from_the_outcome_lines_against_the_candida
     rig.clock.advance(12)
     s = rig.status()
     assert s["state"] == "working" and s["reason"]["code"] is None
-    assert s["headline"] == "Collecting, day 1 of about 14"
+    assert s["headline"] == "Collecting, day 1 of about\u00a014"
     assert running(s) == "Yes. It is on step 1 of 7: pull requests."
     p = s["progress"]
     assert (p["step_index"], p["step_count"], p["step_name"]) == (1, 7, "Pull requests")
@@ -172,7 +172,7 @@ def test_mobile_data_shows_in_the_snapshot_and_a_restart_by_android_in_the_timel
     r.run_on("L1", run=2)
     assert r.eng.restart_ts == T0
     s = r.status()
-    assert s["state"] == "working" and s["headline"] == "Collecting, day 1 of about 14"
+    assert s["state"] == "working" and s["headline"] == "Collecting, day 1 of about\u00a014"
     assert s["network"]["type"] == "mobile" and s["network"]["mobile_allowed"] is True
     assert "Restarted by Android" in [e["text"] for e in r.eng.timeline.list(0, 50)]
     clean = Rig(tmp_path / "clean", facts=WIFI)                          # a normal start has no marker to find

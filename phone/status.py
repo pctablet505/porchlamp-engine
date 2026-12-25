@@ -403,7 +403,7 @@ class Run(NamedTuple):
 
     @property
     def which_day(self) -> str:
-        return f"day {self.day} of about {self.about}" if self.day <= self.about else f"day {self.day}"
+        return f"day {self.day} of about\u00a0{self.about}" if self.day <= self.about else f"day {self.day}"
 
 
 def run_facts(e: Any, now: float, times: dict[str, float], due: float | None) -> Run:
@@ -521,7 +521,7 @@ def _alerts(e: Any, now: float, state: str, code: str | None, free_gb: float, ru
     quiet_since = max(e.last_progress_ts(), run.opened or 0.0)
     if run.opened is not None and not out and state != "paused_by_user" and busy and now - quiet_since >= HELD_AFTER_S:
         why = hold or "GitHub does not answer."
-        add("held", "attention", "Nothing collected for a day",
+        add("held", "attention", "Nothing collected for a\u00a0day",
             f"{why[0].upper()}{why[1:]} Nothing has come in since {day_month(quiet_since)}, {clock_text(quiet_since)}.")
     if run.waits and s["delivery_mode"] == "lan":
         add("data_ready", "attention", YOUR_TURN, YOUR_TURN_HOW)
@@ -564,7 +564,7 @@ def _answers(e: Any, now: float, state: str, layer: str | None, idx: int, n_step
         running = f"No. You {'stopped' if state == 'stopped' else 'paused'} it.{on_day}"
     elif told in ("stuck", "repeated_errors"):
         running = f"It keeps trying.{on_day}"
-    elif told == "no_candidates" or (going and told in ("no_token", "token_rejected", "token_too_powerful", "disk_low")):
+    elif told == "no_candidates" or (going and told in ("held", "no_token", "token_rejected", "token_too_powerful", "disk_low")):
         running = f"No. It is waiting.{on_day}"
     elif going:
         yes = f"Yes, {run.which_day}" if told else "Yes"                    # the top line has the day when nothing is to do
