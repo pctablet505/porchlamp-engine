@@ -976,10 +976,13 @@ export function reduce(state, action) {
           sort: DEFAULT_SORT,
         };
       }
-      if (state.tab === "ranked" && state.sort === "first_reply" && action.tab === "ranked") {
+      // From a list with an order or a lens of its own (the fastest replies, the beginners', a page of the ranking), the
+      // Leaderboard is the plain list, of the same language: no other control leads there.
+      if (state.tab === "ranked" && action.tab === "ranked" && (state.sort !== DEFAULT_SORT || state.persona !== "balanced")) {
         const defaultSize = state.ecosystem ? 50 : DEFAULT_PAGE_SIZE;
         return {
           ...state,
+          persona: "balanced",
           sort: DEFAULT_SORT,
           rankedSort: DEFAULT_SORT,
           page: 1,

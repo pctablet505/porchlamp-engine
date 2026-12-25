@@ -5709,7 +5709,14 @@ test("an unranked project's panel keeps its own address (404.html answers it) an
 
 test("DEF-03: fastest-replies and not-ranked reason lists do not trap primary/sub-tab navigation", () => {
   const onFastest = { ...defaultState(), ...stateFromLocation("/fastest-replies/", "") };
-  assert.equal(hrefFor(onFastest, "ranked"), "/", "Ranked tab from /fastest-replies/ exits to /");
+  // The header has no lens select: the Leaderboard link is the way from a special list to the plain one, of its language.
+  for (const [from, to] of [
+    ["/fastest-replies/", "/"], ["/rust/fastest-replies/", "/rust/"], ["/first-timers/", "/"], ["/rust/first-timers/", "/rust/"],
+    ["/career/", "/"], ["/rankings/3/", "/"], ["/first-timers/?q=tokio", "/?q=tokio"], ["/rust/", "/rust/"], ["/?page=2", "/?page=2"],
+  ]) {
+    const [pathname, search = ""] = from.split("?");
+    assert.equal(hrefFor({ ...defaultState(), ...stateFromLocation(pathname, search && `?${search}`) }, "ranked"), to, `Leaderboard from ${from}`);
+  }
   const afterTabClick = reduce(onFastest, { type: "SET_TAB", tab: "ranked" });
   assert.equal(afterTabClick.sort, "answered", "SET_TAB ranked from fastest-replies resets the order to the home's");
 
