@@ -562,6 +562,7 @@ def test_no_repo_list_after_a_first_cycle_is_attention_not_first_run(rig):
 # ---- idle, finished, stopped ---------------------------------------------------------------------------------------------
 def test_idle_is_the_state_of_a_home_with_every_step_complete_and_a_fresh_main_done(tmp_path):
     r, lines = idle_rig(tmp_path)
+    r.eng.mark_copied()                                        # until then the finished data is the owner's turn
     s = r.status()
     assert s["state"] == "idle" and s["reason"]["code"] is None
     assert s["headline"] == "Idle, next cycle due 8 Nov"
@@ -581,6 +582,9 @@ def test_idle_is_the_state_of_a_home_with_every_step_complete_and_a_fresh_main_d
 
 def test_the_next_cycle_is_counted_in_whole_days_rounded_down_and_follows_the_interval(tmp_path):
     r, _ = idle_rig(tmp_path)
+    r.clock.advance(-86400)
+    r.eng.mark_copied()
+    r.clock.advance(86400)
     r.clock.advance(26 * 86400 + 3 * 3600)                     # 15 hours to go: less than a day, so "today"
     assert "Next cycle starts 8 Nov (today)" in r.status()["detail"]
     r.clock.now = T0
@@ -592,16 +596,6 @@ def test_the_next_cycle_is_counted_in_whole_days_rounded_down_and_follows_the_in
     s = r.status()
     assert s["headline"] == "Idle, next cycle due 18 Oct" and "(in 5 days)" in s["detail"]
     assert s["cycle"]["interval_days"] == 7
-
-
-def test_finished_shows_for_an_hour_after_the_cycle_then_idle(tmp_path):
-    r, _ = idle_rig(tmp_path)
-    r.eng.runstate.finished_at = r.clock() - 100
-    s = r.status()
-    assert s["state"] == "finished" and s["headline"] == "Cycle finished: 7 of 7 steps"
-    assert s["detail"] == "The data is ready to pull from the workstation."
-    r.clock.advance(3600)
-    assert r.status()["state"] == "idle"
 
 
 def test_stopped_says_it_is_stopped_and_nothing_uses_the_network(rig):
@@ -706,11 +700,13 @@ def test_delivery_block_alerts_and_finished_detail(tmp_path):
 
     r.eng.set_tokens(r.eng._gh_token, r.eng._lan_token, "github_pat_11ABCDEF0123456789abcdef_0123456789abcdefABCDEF0123456789")
     r.eng.upload_token_state = "accepted"
+    waits = r.status()
+    assert waits["state"] == "finished" and "data_ready" not in {a["id"] for a in waits["alerts"]}
+    assert waits["detail"] == "The data is ready to upload to the private drop-box."       # the app does it, not the owner
     r.eng.last_upload_tag = "cycle-2026-10-11-deadbeefcafe"
-    r.eng.runstate.finished_at = r.clock() - 30
+    r.eng.last_upload_at = r.clock()
     done = r.status()
-    assert done["state"] == "finished"
-    assert done["detail"] == "Uploaded cycle-2026-10-11-deadbeefcafe to pctablet505/porchlamp-drop."
+    assert done["state"] == "idle"
     assert done["delivery"]["upload_token"]["set"] is True
     assert done["delivery"]["last_tag"] == "cycle-2026-10-11-deadbeefcafe"
 

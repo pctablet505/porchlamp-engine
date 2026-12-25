@@ -472,6 +472,11 @@ class Engine:
             return
         self.controls.set_user_pause(True)
 
+    def mark_copied(self) -> None:
+        """The owner says the finished data is on the computer: "your turn" ends."""
+        status_mod.write_copied(self.home, self.clock())
+        self.event("ok", "You marked the data as copied")
+
     def resume(self) -> None:
         self.stuck = False
         self._work_since = None
@@ -531,6 +536,7 @@ class Engine:
             self.controls.cycle_boundary()
             days = self.settings.value("interval_days")
             self.event("info", "Started a new cycle", f"{days} days after the last one finished.")
+            self._say_reason(None, self.controls.evaluate())       # held from the start: not told while it was idle
         elif name == "step_start":
             self.event("ok", f"Started step {where}: {status_mod.STEP_PHRASE.get(layer, str(layer))}")
         elif name == "step_done":
@@ -714,6 +720,11 @@ class Engine:
                    "network")
 
     def _reason_changed(self, old: Reason | None, new: Reason | None) -> None:
+        if self.runstate.mode == "idle" and "user" not in {r.code for r in (old, new) if r}:
+            return      # nothing is running, so a low battery or a lost network paused nothing
+        self._say_reason(old, new)
+
+    def _say_reason(self, old: Reason | None, new: Reason | None) -> None:
         if (old and old.code == "starting") or (new and new.code == "starting"):
             return
         s = self.settings.get()
@@ -1115,6 +1126,11 @@ def pause() -> None:
 def resume() -> None:
     if _ENGINE is not None:
         _ENGINE.resume()
+
+
+def mark_copied() -> None:
+    if _ENGINE is not None:
+        _ENGINE.mark_copied()
 
 
 def status() -> str:
