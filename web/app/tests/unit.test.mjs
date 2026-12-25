@@ -3969,6 +3969,11 @@ test("project: the first-reply number stands on a ranked project, and only with 
   assert.ok(html.includes('id="first-reply"'));
   assert.ok(html.includes(`<span data-v="number.reply_time">${replyTimeShort(reply.value)}</span>`));
   assert.ok(html.indexOf('id="first-reply"') < html.indexOf('id="answer"'), "it comes before the sentence");
+  // The wait is measured only on the pull requests that got a reply, so the line must say so.
+  assert.ok(
+    html.includes(`<p class="project-number-text">typical wait among the <span data-v="number.count">${reply.n}</span> that were answered.</p>`),
+    "the count is the answered pull requests, not all of them"
+  );
   assert.ok(!projectHtml({ ...rec, answer: null }, "page").includes('id="first-reply"'), "not on a project with no answer");
   const unmeasured = structuredClone(rec);
   unmeasured.evidence.find((row) => row.param_id === "ttfhr_hours").unmeasured_reason = "collector_failure";

@@ -1495,7 +1495,7 @@ export const PARAM_MEANINGS = Object.freeze({
 
 /** The number block of a ranked project's page: its label, and the line under the number; {count} is how many were measured. */
 export const PROJECT_NUMBER_LABEL = "First human reply";
-export const PROJECT_NUMBER_TEXT = "typical wait for an outside pull request, from {count} measured.";
+export const PROJECT_NUMBER_TEXT = "typical wait among the {count} that were answered.";
 /** The page's lede; {date} is the snapshot date. */
 export const PROJECT_LEDE = "What happens to a stranger's pull request here, in the Porchlamp snapshot of {date}.";
 /** The lede of a project the snapshot does not rank (its page stays at its address); {date} is the snapshot date. */
