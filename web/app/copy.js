@@ -1493,9 +1493,10 @@ export const PARAM_MEANINGS = Object.freeze({
   dx: "Developer experience, 0 to 100: half CI run time, half setup signals.",
 });
 
-/** The number block of a ranked project's page: its label, and the line under the number; {count} is how many were measured. */
+/** The number block of a ranked project's page: its label, and the singular/plural line under the number; {count} is how many outside pull requests were answered. */
 export const PROJECT_NUMBER_LABEL = "First human reply";
-export const PROJECT_NUMBER_TEXT = "typical wait among the {count} that were answered.";
+export const PROJECT_NUMBER_TEXT = "typical wait among the {count} outside pull requests that were answered.";
+export const PROJECT_NUMBER_TEXT_ONE = "typical wait for the {count} outside pull request that was answered.";
 /** The page's lede; {date} is the snapshot date. */
 export const PROJECT_LEDE = "What happens to a stranger's pull request here, in the Porchlamp snapshot of {date}.";
 /** The lede of a project the snapshot does not rank (its page stays at its address); {date} is the snapshot date. */

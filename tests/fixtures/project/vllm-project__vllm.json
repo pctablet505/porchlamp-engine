@@ -341,7 +341,7 @@
     }
   ],
   "answer": [
-    "Outside pull requests to vllm-project/vllm got a first human reply in a median of 3.9 hours (82 pull requests, 17 April to 14 October 2026).",
+    "Outside pull requests to vllm-project/vllm got a first human reply in a median of 3.9 hours (82 answered pull requests, 17 April to 14 October 2026).",
     "The share with no reply within 14 days has too small a sample to measure (0 pull requests counted; 10 needed).",
     "It ranks 3 of 4,322 overall.",
     "For first-time contributors it ranks 1 of 2,132 (the top 1%)."

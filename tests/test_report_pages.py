@@ -967,7 +967,7 @@ def test_a_measured_reply_time_beside_a_small_ghost_sample_names_both_counts_and
     reply = project_pages.answer_reply(LLAMA, evidence, MIN_N)
     assert reply.first == (
         "Outside pull requests to ggml-org/llama.cpp got a first human reply in a median of 4.1 hours "
-        "(208 pull requests, 10 April to 7 October 2026).")
+        "(208 answered pull requests, 10 April to 7 October 2026).")
     assert reply.rest == "The share with no reply within 14 days has too small a sample to measure (6 pull requests counted; 10 needed)."
     assert reply.short == "Outside pull requests got a first human reply in a median of 4.1 hours."
     assert "not enough outside pull requests" not in reply.first + reply.rest
@@ -991,11 +991,13 @@ def test_the_other_unmeasured_wordings_name_the_project_and_use_each_parameters_
     assert "(0 and 1 pull request counted; 10 and 5 needed)" in answer(LLAMA, neither, {"ttfhr_hours": 10, "gr14_ghost_rate": 5}).first
     both = _evidence({"value": 6.0, "n": 12, **WINDOW}, {"value": 0.1, "n": 11, **WINDOW})
     assert answer(LLAMA, both, MIN_N) == project_pages.Reply(
-        "Outside pull requests to ggml-org/llama.cpp got a first human reply in a median of 6 hours (12 pull requests, "
+        "Outside pull requests to ggml-org/llama.cpp got a first human reply in a median of 6 hours (12 answered pull requests, "
         "10 April to 7 October 2026); 10% got none within 14 days.",
         "",
         "Outside pull requests got a first human reply in a median of 6 hours; 10% got none within 14 days.",
     )
+    one = _evidence({"value": 6.0, "n": 1, **WINDOW}, {"value": 0.1, "n": 11, **WINDOW})
+    assert "(1 answered pull request, 10 April to 7 October 2026)" in answer(LLAMA, one, MIN_N).first
     with pytest.raises(report_pages.ReportError, match="minimum sample"):
         answer(LLAMA, both, {})
 
@@ -1012,7 +1014,7 @@ def test_a_value_whose_pr_record_does_not_cover_the_window_says_so_and_names_no_
         "The reply time and the share with no reply within 14 days are not measured.",
     )
     assert answer(LLAMA, _evidence({"value": 6.0, "n": 12, **WINDOW}, gone), MIN_N) == project_pages.Reply(
-        "Outside pull requests to ggml-org/llama.cpp got a first human reply in a median of 6 hours (12 pull requests, "
+        "Outside pull requests to ggml-org/llama.cpp got a first human reply in a median of 6 hours (12 answered pull requests, "
         "10 April to 7 October 2026).",
         f"The share with no reply within 14 days is not measured: {reason}.",
         "Outside pull requests got a first human reply in a median of 6 hours.",

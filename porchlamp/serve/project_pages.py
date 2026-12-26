@@ -271,6 +271,10 @@ def _pull_requests(count: int) -> str:
     return f"{fmt_int(count)} pull request{'' if count == 1 else 's'}"
 
 
+def _answered_pull_requests(count: int) -> str:
+    return f"{fmt_int(count)} answered pull request{'' if count == 1 else 's'}"
+
+
 def _min_n(min_n: Mapping[str, Any], param_id: str) -> int:
     value = min_n.get(param_id)
     if not isinstance(value, int):
@@ -306,7 +310,7 @@ def answer_reply(detail: Mapping[str, Any], evidence: Sequence[Mapping[str, Any]
 
     if reply_state == "measured":
         median = f"got a first human reply in a median of {reply_time_text(ttfhr['value'])}"
-        bracket = f" ({_pull_requests(ttfhr['n'])}, {_window(ttfhr, who)})"
+        bracket = f" ({_answered_pull_requests(ttfhr['n'])}, {_window(ttfhr, who)})"
         if ghost_state == "measured":
             tail = f"; {percent_text(ghost['value'])} got none within 14 days."
             return Reply(f"Outside pull requests to {who} {median}{bracket}{tail}", "", f"Outside pull requests {median}{tail}")

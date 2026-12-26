@@ -277,10 +277,11 @@ function headBlock(rec, mode, opts, ranked) {
   const answer = rec.answer ? `<p class="project-answer" id="answer" data-v="answer">${e(rec.answer.join(" "))}</p>` : "";
   const reply = rec.answer ? (rec.evidence || []).find((row) => row.param_id === "ttfhr_hours") : null;
   // The number people can quote: a ranked project's measured first reply, first on its page.
-  const number = measuredRow(reply)
+  const hasReplyNumber = measuredRow(reply) && typeof reply.n === "number" && Number.isFinite(reply.n) && reply.n > 0;
+  const number = hasReplyNumber
     ? `<div class="project-number" id="first-reply"><p class="project-number-label">${e(copy.PROJECT_NUMBER_LABEL)}</p>` +
       `<p class="project-number-value">${hook("number.reply_time", replyTimeShort(reply.value))}</p>` +
-      `<p class="project-number-text">${fill(copy.PROJECT_NUMBER_TEXT, { count: hook("number.count", fmtInt(reply.n)) })}</p></div>`
+      `<p class="project-number-text">${fill(reply.n === 1 ? copy.PROJECT_NUMBER_TEXT_ONE : copy.PROJECT_NUMBER_TEXT, { count: hook("number.count", fmtInt(reply.n)) })}</p></div>`
     : "";
   return (
     crumb +

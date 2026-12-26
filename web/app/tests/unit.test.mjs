@@ -3969,11 +3969,24 @@ test("project: the first-reply number stands on a ranked project, and only with 
   assert.ok(html.includes('id="first-reply"'));
   assert.ok(html.includes(`<span data-v="number.reply_time">${replyTimeShort(reply.value)}</span>`));
   assert.ok(html.indexOf('id="first-reply"') < html.indexOf('id="answer"'), "it comes before the sentence");
-  // The wait is measured only on the pull requests that got a reply, so the line must say so.
+  // The wait is measured only on the pull requests that got a reply, so the line must name the noun and say so.
   assert.ok(
-    html.includes(`<p class="project-number-text">typical wait among the <span data-v="number.count">${reply.n}</span> that were answered.</p>`),
-    "the count is the answered pull requests, not all of them"
+    html.includes(`<p class="project-number-text">typical wait among the <span data-v="number.count">${reply.n}</span> outside pull requests that were answered.</p>`),
+    "plural: names outside pull requests that were answered"
   );
+  // Singular (n === 1) uses singular wording and keeps the number.count hook.
+  const oneRec = structuredClone(rec);
+  oneRec.evidence.find((row) => row.param_id === "ttfhr_hours").n = 1;
+  assert.ok(
+    projectHtml(oneRec, "page").includes('<p class="project-number-text">typical wait for the <span data-v="number.count">1</span> outside pull request that was answered.</p>'),
+    "singular: uses 'for the 1 outside pull request that was answered'"
+  );
+  // Zero or null count hides the number block cleanly rather than printing "among the 0/null".
+  for (const badN of [0, null, undefined, -1, Number.NaN]) {
+    const zeroRec = structuredClone(rec);
+    zeroRec.evidence.find((row) => row.param_id === "ttfhr_hours").n = badN;
+    assert.ok(!projectHtml(zeroRec, "page").includes('id="first-reply"'), `not shown when reply.n is ${String(badN)}`);
+  }
   assert.ok(!projectHtml({ ...rec, answer: null }, "page").includes('id="first-reply"'), "not on a project with no answer");
   const unmeasured = structuredClone(rec);
   unmeasured.evidence.find((row) => row.param_id === "ttfhr_hours").unmeasured_reason = "collector_failure";

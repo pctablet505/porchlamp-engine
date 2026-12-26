@@ -1776,6 +1776,9 @@ def _expected_reply(detail: dict, evidence: list[dict], min_n: dict[str, int]) -
     def prs(n: int) -> str:
         return f"{n:,} pull request" + ("" if n == 1 else "s")
 
+    def answered_prs(n: int) -> str:
+        return f"{n:,} answered pull request" + ("" if n == 1 else "s")
+
     def g_missing() -> str:
         if g_gone:
             return f"The share with no reply within 14 days is not measured: {gone}."
@@ -1783,7 +1786,7 @@ def _expected_reply(detail: dict, evidence: list[dict], min_n: dict[str, int]) -
 
     if t_ok:
         median = f"got a first human reply in a median of {_reply_time(t['value'])}"
-        bracket = f" ({prs(t['n'])}, {_date_range(t['window_start'], t['window_end'])})"
+        bracket = f" ({answered_prs(t['n'])}, {_date_range(t['window_start'], t['window_end'])})"
         if g_ok:
             tail = f"; {_half_up(g['value'], 100)}% got none within 14 days."
             return f"Outside pull requests to {who} {median}{bracket}{tail}", "", f"Outside pull requests {median}{tail}"
@@ -1937,8 +1940,9 @@ def _expected_project_hooks(
         reply, ghost = (by_id.get(pid) for pid in ("ttfhr_hours", "gr14_ghost_rate"))
         if reply and not reply["unmeasured_reason"] and reply["value"] is not None:
             hooks["facts.reply_time"] = _key_fact_reply(reply["value"], words["reply"])
-            hooks["number.reply_time"] = _reply_time(reply["value"])
-            hooks["number.count"] = f"{reply['n']:,}"
+            if isinstance(reply.get("n"), int) and not isinstance(reply.get("n"), bool) and reply["n"] > 0:
+                hooks["number.reply_time"] = _reply_time(reply["value"])
+                hooks["number.count"] = f"{reply['n']:,}"
         if ghost and not ghost["unmeasured_reason"] and ghost["value"] is not None:
             hooks["facts.no_reply_share"] = f"{_half_up(ghost['value'], 100)}%"
         if standings:
