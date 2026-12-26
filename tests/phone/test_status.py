@@ -67,11 +67,11 @@ def test_the_snapshot_carries_every_field_of_the_contract_and_its_amendments(rig
     assert keys(s["cycle"]) == {"started", "last_finished", "next_due", "interval_days", "steps"}
     assert keys(s["cycle"]["steps"][0]) == {"id", "name", "state", "pct", "finished"}
     assert keys(s["github"]) >= {"calls_left", "limit", "resets_in_s", "floor", "in_use"}
-    assert keys(s["network"]) >= {"type", "mobile_allowed", "bytes_today", "bytes_7d"}
+    assert keys(s["network"]) >= {"type", "mobile_allowed", "bytes_today", "bytes_7d", "bytes_cycle"}
     assert keys(s["network"]["bytes_today"]) == {"wifi", "mobile"} and len(s["network"]["bytes_7d"]) == 7
     assert keys(s["phone"]) == {"battery_pct", "charging", "temp_c", "free_gb", "data_gb"}
     assert keys(s["lan"]) >= {"mode", "serving", "address", "share_until", "last_fetch", "ready_steps", "ready_gb"}
-    assert keys(s["tokens"]) == {"github", "lan"} and keys(s["tokens"]["github"]) == {"set", "state", "tested_at"}
+    assert keys(s["tokens"]) == {"github", "lan"} and keys(s["tokens"]["github"]) == {"set", "state", "tested_at", "ends"}
     assert keys(s["health"]) == {"last_error", "retries_today", "uptime_s"}
     assert keys(s["device"]) == {"power_save", "battery_optimized", "notifications_enabled", "data_saver", "wifi_ip"}
     assert [x["id"] for x in s["cycle"]["steps"]] == LAYERS
@@ -96,7 +96,8 @@ def test_first_run_with_no_tokens_and_no_list(tmp_path):
     assert s["headline"] == "Welcome to the collector"
     assert "Add the GitHub token and the link token" in s["detail"]
     assert {a["id"] for a in s["alerts"]} == {"no_token", "no_candidates"}
-    assert s["tokens"] == {"github": {"set": False, "state": "untested", "tested_at": None}, "lan": {"set": False}}
+    assert s["tokens"] == {"github": {"set": False, "state": "untested", "tested_at": None, "ends": None},
+                           "lan": {"set": False}}
     assert s["contacts"] == []
 
 
@@ -562,6 +563,7 @@ def test_no_repo_list_after_a_first_cycle_is_attention_not_first_run(rig):
 # ---- idle, finished, stopped ---------------------------------------------------------------------------------------------
 def test_idle_is_the_state_of_a_home_with_every_step_complete_and_a_fresh_main_done(tmp_path):
     r, lines = idle_rig(tmp_path)
+    r.eng.mark_copied()
     s = r.status()
     assert s["state"] == "idle" and s["reason"]["code"] is None
     assert s["headline"] == "Idle, next cycle due 8 Nov"
@@ -581,6 +583,9 @@ def test_idle_is_the_state_of_a_home_with_every_step_complete_and_a_fresh_main_d
 
 def test_the_next_cycle_is_counted_in_whole_days_rounded_down_and_follows_the_interval(tmp_path):
     r, _ = idle_rig(tmp_path)
+    r.clock.advance(-86400)
+    r.eng.mark_copied()
+    r.clock.advance(86400)
     r.clock.advance(26 * 86400 + 3 * 3600)                     # 15 hours to go: less than a day, so "today"
     assert "Next cycle starts 8 Nov (today)" in r.status()["detail"]
     r.clock.now = T0
@@ -594,14 +599,16 @@ def test_the_next_cycle_is_counted_in_whole_days_rounded_down_and_follows_the_in
     assert s["cycle"]["interval_days"] == 7
 
 
-def test_finished_shows_for_an_hour_after_the_cycle_then_idle(tmp_path):
+def test_finished_persists_until_copied_then_idle(tmp_path):
     r, _ = idle_rig(tmp_path)
-    r.eng.runstate.finished_at = r.clock() - 100
+    r.clock.advance(7200)                                      # past the old 1-hour expiry: still finished until copied
     s = r.status()
     assert s["state"] == "finished" and s["headline"] == "Cycle finished: 7 of 7 steps"
     assert s["detail"] == "The data is ready to pull from the workstation."
-    r.clock.advance(3600)
-    assert r.status()["state"] == "idle"
+    assert [a["id"] for a in s["alerts"]] == ["data_ready"]
+    r.eng.mark_copied()
+    s = r.status()
+    assert s["state"] == "idle" and s["alerts"] == []
 
 
 def test_stopped_says_it_is_stopped_and_nothing_uses_the_network(rig):
@@ -706,11 +713,13 @@ def test_delivery_block_alerts_and_finished_detail(tmp_path):
 
     r.eng.set_tokens(r.eng._gh_token, r.eng._lan_token, "github_pat_11ABCDEF0123456789abcdef_0123456789abcdefABCDEF0123456789")
     r.eng.upload_token_state = "accepted"
+    waits = r.status()
+    assert waits["state"] == "finished" and "data_ready" not in {a["id"] for a in waits["alerts"]}
+    assert waits["detail"] == "The data is ready to upload to the private drop-box."
     r.eng.last_upload_tag = "cycle-2026-10-11-deadbeefcafe"
-    r.eng.runstate.finished_at = r.clock() - 30
+    r.eng.last_upload_at = r.clock()
     done = r.status()
-    assert done["state"] == "finished"
-    assert done["detail"] == "Uploaded cycle-2026-10-11-deadbeefcafe to pctablet505/porchlamp-drop."
+    assert done["state"] == "idle"
     assert done["delivery"]["upload_token"]["set"] is True
     assert done["delivery"]["last_tag"] == "cycle-2026-10-11-deadbeefcafe"
 

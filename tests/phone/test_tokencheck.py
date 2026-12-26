@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 
 import pytest
 
@@ -162,3 +163,51 @@ def test_rate_limit_is_one_free_call_and_reports_the_numbers(gate):
         srv.close()
     gate.test_controls.update_device({**WIFI, "network": "none", "wifi_ip": None})
     assert tokencheck.rate_limit(TOKEN, base="http://127.0.0.1:9", timeout=1) == {"blocked": True}
+
+
+@pytest.mark.parametrize("header, expected", [
+    ("2026-11-09 13:44:00 UTC", datetime(2026, 11, 9, 13, 44, tzinfo=timezone.utc).timestamp()),
+    ("2026-11-09 19:14:00 +0530", datetime(2026, 11, 9, 13, 44, tzinfo=timezone.utc).timestamp()),
+    ("2026-11-09 05:44:00 -0800", datetime(2026, 11, 9, 13, 44, tzinfo=timezone.utc).timestamp()),
+    (None, None),
+    ("", None),
+    ("soon", None),
+    ("2026-11-09", None),
+    ("2026-13-45 99:99:99 UTC", None),
+    ("9999-12-31 23:59:59 UTC", None),
+    ("0001-01-01 00:00:00 UTC", None),
+])
+def test_token_expiration_header_is_parsed_or_none(gate, header, expected):
+    assert tokencheck.token_end({} if header is None else {"GitHub-Authentication-Token-Expiration": header}) == expected
+    base = github_responder()
+
+    def answer(req):
+        status, headers, body = base(req)
+        if header is not None:
+            headers = {**headers, "GitHub-Authentication-Token-Expiration": header}
+        return status, headers, body
+
+    srv = serve(answer)
+    try:
+        result = check(srv)
+        assert result["state"] == "accepted" and result["ends"] == expected
+    finally:
+        srv.close()
+
+
+def test_token_expiration_falls_back_to_user_header_when_repos_omits_it(gate):
+    base = github_responder()
+    expected = datetime(2027, 1, 9, 13, 44, tzinfo=timezone.utc).timestamp()
+
+    def answer(req):
+        status, headers, body = base(req)
+        if req.path == "/user":
+            headers = {**headers, "GitHub-Authentication-Token-Expiration": "2027-01-09 13:44:00 UTC"}
+        return status, headers, body
+
+    srv = serve(answer)
+    try:
+        result = check(srv)
+        assert result["state"] == "accepted" and result["ends"] == expected
+    finally:
+        srv.close()

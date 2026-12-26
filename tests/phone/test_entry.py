@@ -214,7 +214,8 @@ def test_remove_tokens_forgets_both_and_stops_the_listener_and_deletes_nothing(t
     reply = json.loads(r.eng.danger("remove_tokens", "remove_tokens"))
     assert reply["ok"] is True
     s = r.status()
-    assert s["tokens"] == {"github": {"set": False, "state": "untested", "tested_at": None}, "lan": {"set": False}}
+    assert s["tokens"] == {"github": {"set": False, "state": "untested", "tested_at": None, "ends": None},
+                           "lan": {"set": False}}
     assert "GH_TOKEN" not in os.environ and not r.eng.lan.serving
     after = snapshot(r.home)
     assert all(after.get(rel) == digest for rel, digest in before.items() if not rel.startswith("state/"))

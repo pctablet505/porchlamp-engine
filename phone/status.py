@@ -15,19 +15,21 @@ import math
 import os
 import threading
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from phone.archive import LAYERS
-from phone.events import iso_local, redact
+from phone.events import _atomic_write, iso_local, redact
 from phone.httpgate import TOKEN_HOSTS, WHAT
-from phone.runner import STEP_NAMES, marker_ts
+from phone.runner import STEP_NAMES, disk_idle, marker_ts
 
 SCHEMA = 1
 STUCK_AFTER_S = 25 * 60
 ETA_WARMUP_S = 20 * 60
-FINISHED_FOR_S = 3600
+COPIED_FILE = "copied"
+COPIED_SLACK_S = 60.0           # clock/mtime slack between run-end markers and state/copied
+TOKEN_CYCLE_S = 14 * 86400      # warn when the token expires before or during the next ~14-day cycle
 RESTART_NOTE_S = 1800
 STEP_ORDER = ("L1", "L0", "L2", "L3g", "L3c", "L4", "LK")
 STEP_PHRASE = {
@@ -336,6 +338,78 @@ def previous_finish(home: Path) -> float | None:
     return best
 
 
+def run_end(home: Path) -> float | None:
+    """When the finished run in ``state/refresh`` ended: newest marker among ``MAIN.done`` and completed steps."""
+    main_done = marker_ts(home / "state" / "refresh" / "MAIN.done")
+    if main_done is None:
+        return None
+    return max((*layer_times(home).values(), main_done))
+
+
+def write_copied(home: Path, now: float) -> None:
+    """Record that the owner marked the finished data as copied on the phone."""
+    text = datetime.fromtimestamp(now, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") + " phone\n"
+    _atomic_write(home / "state" / COPIED_FILE, text.encode("ascii"))
+
+
+def copied(home: Path, end: float, now: float) -> float | None:
+    """UTC timestamp when the run that ended at ``end`` is marked as copied, else None. Allows
+    ``COPIED_SLACK_S`` of clock/mtime slack around the bounds while rejecting stale or future marks."""
+    try:
+        parts = (home / "state" / COPIED_FILE).read_text(encoding="utf-8").split()
+        if not parts:
+            return None
+        ts = datetime.strptime(parts[0], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (OSError, ValueError):
+        return None
+    return ts if end - COPIED_SLACK_S <= ts <= now + COPIED_SLACK_S else None
+
+
+def is_idle(e: Any, now: float | None = None) -> bool:
+    """True when the collector is idle between cycles, including during startup before the runner's first pass."""
+    mode = e.runstate.mode
+    if mode == "idle":
+        return True
+    if mode == "starting" and e.started and not e.stopped:
+        ts = e.clock() if now is None else now
+        return disk_idle(e.home, e.settings.value("interval_days"), ts)
+    return False
+
+
+def idle_or_stopped(e: Any, now: float | None = None) -> bool:
+    """True when nothing is collecting (stopped by the user, or idle between cycles)."""
+    return bool(e.stopped) or is_idle(e, now)
+
+
+def data_waits(e: Any, now: float) -> bool:
+    """A finished run's data is still only on this phone: nobody marked it as copied and no drop-box has it."""
+    end = run_end(e.home)
+    if not is_idle(e, now) or end is None or copied(e.home, end, now) is not None:
+        return False
+    return (e.settings.value("delivery_mode") == "lan"
+            or e.last_upload_at is None
+            or e.last_upload_at < end - COPIED_SLACK_S)
+
+
+def _cycle_window(home: Path, rs: Any, times: dict[str, float], now: float) -> tuple[float, float] | None:
+    """``(start, end)`` of the active or most recently finished cycle in ``state/refresh``, or None."""
+    refresh = home / "state" / "refresh"
+    cycle_open = refresh / "cycle.open"
+    if rs.mode == "running" or cycle_open.is_file():
+        start = rs.cycle_started if rs.cycle_started is not None else marker_ts(cycle_open)
+        return (start, now) if start is not None else None
+    end = run_end(home)
+    if end is not None:
+        candidates = [ts for ts in (rs.cycle_started, *times.values(), end) if ts is not None and ts <= end]
+        for layer in STEP_ORDER:
+            ts = marker_ts(refresh / f"{layer}.staged")
+            if ts is not None and ts <= end:
+                candidates.append(ts)
+        if candidates:
+            return (min(candidates), end)
+    return None
+
+
 def has_history(home: Path) -> bool:
     state = home / "state"
     refresh = state / "refresh"
@@ -358,7 +432,8 @@ REPEATED_ERRORS = 3
 RUN_STATES_ACTIVE = ("working", "waiting", "retrying")
 
 
-def _alerts(e: Any, state: str, code: str | None, free_gb: float) -> list[dict[str, str]]:
+def _alerts(e: Any, state: str, code: str | None, free_gb: float,
+            now: float, due: float | None) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
 
     def add(alert_id: str, level: str, title: str, text: str) -> None:
@@ -366,6 +441,8 @@ def _alerts(e: Any, state: str, code: str | None, free_gb: float) -> list[dict[s
 
     c = e.controls
     s = e.settings.get()
+    if state == "finished" and s["delivery_mode"] == "lan":
+        add("data_ready", "attention", "Cycle finished", "The data is ready to pull from the workstation.")
     if not c.token_present and e.needs_token():
         add("no_token", "attention", "No token yet", "Add the GitHub token in Settings.")
     elif c.token_present and c.token_state == "rejected":
@@ -374,6 +451,20 @@ def _alerts(e: Any, state: str, code: str | None, free_gb: float) -> list[dict[s
     elif c.token_present and c.token_state == "too_powerful":
         add("token_too_powerful", "attention", "That token is too powerful",
             "Collection did not start. Use a classic token with no scopes.")
+    elif c.token_present and e.needs_token() and e.token_ends is not None:
+        ends = e.token_ends
+        warn_before = (max(now, due) if due is not None else now) + TOKEN_CYCLE_S
+        if ends <= now:
+            add("token_expiring", "attention", "GitHub token has expired",
+                "Paste a new token in Settings, then tap Test.")
+        elif ends <= warn_before:
+            if due is not None and ends <= due:
+                msg = (f"It ends {date_text(ends)}, before the next cycle starts {date_text(due)}. "
+                       "Paste a new token in Settings.")
+            else:
+                msg = (f"It ends {date_text(ends)} ({days_text(whole_days(ends, now))}). "
+                       "Paste a new token in Settings.")
+            add("token_expiring", "attention", "GitHub token expires soon", msg)
     if s["delivery_mode"] != "lan":
         if not s["drop_repo"]:
             add("no_drop_repo", "attention", "No drop-box repo set",
@@ -422,19 +513,22 @@ def build(e: Any) -> dict[str, Any]:
     stopped, pruned, failed = (rs.stopped, rs.pruned, rs.failed) if layer else (0, 0, 0)
     pct = max(0, min(100, int(100 * done / total))) if total > 0 else 0
     free_gb = c.free_gb()
+    idle = is_idle(e, now)
     reason = e.current_reason()
+    if (e.stopped or idle) and reason is not None and reason.state not in ("paused_by_user", "attention"):
+        tok_reason = c._token_reason(e.needs_token())
+        reason = tok_reason if tok_reason is not None and tok_reason.state == "attention" else None
     net_type = facts.get("network") if facts.get("network") in ("wifi", "mobile", "none") else "none"
     restart_note = (f" \u00b7 restarted by Android at {clock_text(e.restart_ts)}"
                     if e.restart_ts is not None and now - e.restart_ts <= RESTART_NOTE_S else "")
 
     due = e.next_due()
-    finished_recent = rs.finished_at is not None and now - rs.finished_at <= FINISHED_FOR_S
     last_finished = e.last_finished(times, steps_sel)
 
     state, code, headline, detail, reason_text = _words(
         e, now=now, reason=reason, layer=layer, idx=idx, n_steps=n_steps, done=done, total=total, stopped=stopped,
-        due=due, last_finished=last_finished, finished_recent=finished_recent, net_type=net_type, free_gb=free_gb,
-        restart_note=restart_note, facts=facts, s=s)
+        due=due, last_finished=last_finished, idle=idle, waits=data_waits(e, now), net_type=net_type,
+        free_gb=free_gb, restart_note=restart_note, facts=facts, s=s)
 
     budget = e.gate.budget()
     rate = e.gate.rate_state()
@@ -479,6 +573,9 @@ def build(e: Any) -> dict[str, Any]:
         resume_at = rate[1]
     override = reason.override if reason is not None and state == "paused" else None
 
+    window = _cycle_window(home, rs, times, now)
+    bytes_cycle = e.stats.bytes_between(window[0], window[1]) if window is not None else None
+
     snapshot = {
         "schema": SCHEMA,
         "now": iso_local(now),
@@ -499,6 +596,7 @@ def build(e: Any) -> dict[str, Any]:
         "github": github,
         "network": {"type": net_type, "mobile_allowed": s["network"] == "wifi_mobile",
                     "bytes_today": e.stats.bytes_today(), "bytes_7d": e.stats.bytes_7d(),
+                    "bytes_cycle": bytes_cycle,
                     "refused_today": sum(e.stats.refused_today().values())},
         "phone": {"battery_pct": facts.get("battery_pct"), "charging": facts.get("charging", False),
                   "temp_c": facts.get("temp_c"), "free_gb": round(free_gb, 1),
@@ -522,9 +620,10 @@ def build(e: Any) -> dict[str, Any]:
             "last_error": redact(e.last_upload_error) if e.last_upload_error else None,
         },
         "tokens": {"github": {"set": c.token_present, "state": c.token_state if c.token_present else "untested",
-                              "tested_at": iso_local(c.token_tested_at) if c.token_tested_at else None},
+                              "tested_at": iso_local(c.token_tested_at) if c.token_tested_at else None,
+                              "ends": iso_local(e.token_ends) if (c.token_present and e.token_ends is not None) else None},
                    "lan": {"set": e.lan_token_set}},
-        "alerts": _alerts(e, state, code, free_gb),
+        "alerts": _alerts(e, state, code, free_gb, now, due),
         "health": {"last_error": e.last_error(), "retries_today": e.stats.errors_today(),
                    "uptime_s": max(0, int(now - e.start_ts))},
         "device": {"power_save": bool(facts.get("power_save", False)),
@@ -540,7 +639,7 @@ Words = tuple[str, "str | None", str, str, str]
 
 
 def _words(e: Any, *, now: float, reason: Any, layer: str | None, idx: int, n_steps: int, done: int, total: int,
-           stopped: int, due: float | None, last_finished: float | None, finished_recent: bool, net_type: str,
+           stopped: int, due: float | None, last_finished: float | None, idle: bool, waits: bool, net_type: str,
            free_gb: float, restart_note: str, facts: dict[str, Any], s: dict[str, Any]) -> Words:
     """``(state, reason code, headline, detail, reason text)`` for the moment."""
     c = e.controls
@@ -595,7 +694,7 @@ def _words(e: Any, *, now: float, reason: Any, layer: str | None, idx: int, n_st
         return ("attention", "no_candidates", "No repo list yet",
                 "The workstation has not sent the list of projects. It starts by itself once the list arrives.",
                 "No repo list yet.")
-    if rate is not None:
+    if rate is not None and not idle:
         left = max(0.0, rate[1] - now)
         if e.secondary_hold():                      # GitHub's secondary limit: thousands of calls may be left
             return ("waiting", "rate_limit", "GitHub asked the collector to slow down",
@@ -607,15 +706,12 @@ def _words(e: Any, *, now: float, reason: Any, layer: str | None, idx: int, n_st
         return ("waiting", "rate_limit", "Waiting for GitHub's hourly limit",
                 f"{calls}It carries on by itself at {clock_text(rate[1])}, in {span_text(left)}.",
                 "Waiting for GitHub's hourly limit.")
-    if rs.mode == "idle":
-        if finished_recent:
+    if idle:
+        if waits:
             if s["delivery_mode"] == "lan":
                 done_detail = "The data is ready to pull from the workstation."
             elif e.uploading:
                 done_detail = "Uploading the finished cycle to the private drop-box."
-            elif e.last_upload_tag and not e.last_upload_error:
-                done_detail = (f"Uploaded {e.last_upload_tag} to {s['drop_repo']}."
-                               if s["drop_repo"] else "Uploaded to the private drop-box.")
             else:
                 done_detail = "The data is ready to upload to the private drop-box."
             return ("finished", None, f"Cycle finished: {n_steps} of {n_steps} steps", done_detail, "")

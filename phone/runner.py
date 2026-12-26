@@ -791,6 +791,12 @@ def _main_fresh(home: Path, every_days: float, now_ts: float) -> bool:
     return done is not None and now_ts - done <= every_days * 86400
 
 
+def disk_idle(home: Path | str, every_days: float, now_ts: float) -> bool:
+    """True when disk markers show a finished, still-fresh cycle and no cycle in progress."""
+    p = Path(home)
+    return not _cycle_open(p).is_file() and _main_fresh(p, every_days, now_ts)
+
+
 def next_due(home: Path, every_days: float) -> float | None:
     """When the next cycle is due: MAIN.done plus ``every_days``; None before a first cycle."""
     done = _main_done_ts(Path(home))

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import math
 import os
 import tempfile
 import threading
@@ -20,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 SCHEMA = 1
-KEEP_DAYS = 14
+KEEP_DAYS = 60                  # what a run used is told until the next one is done: two weeks, four of rest, two weeks
 NETS = ("wifi", "mobile")
 FLUSH_EVERY_S = 10.0
 MAX_REFUSED_HOSTS = 50  # a hostile repo list must not grow the file without bound
@@ -32,6 +33,25 @@ OTHER = "(other)"
 def day_of(ts: float) -> str:
     """The local calendar day of an epoch time, ``YYYY-MM-DD``."""
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+
+
+def _days_ago(ts: float, days: int) -> str:
+    """Local calendar day ``days`` calendar days before ``ts`` (DST-safe)."""
+    return (datetime.fromtimestamp(ts) - timedelta(days=days)).strftime("%Y-%m-%d")
+
+
+def _valid_ts(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _valid_day(value: object) -> bool:
+    if not isinstance(value, str) or len(value) != 10:
+        return False
+    try:
+        datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return False
+    return True
 
 
 def _net(net: str) -> str:
@@ -56,22 +76,32 @@ class NetStats:
         self._load()
 
     # ---- persistence ------------------------------------------------------------------------------------------
+    def _init_since_locked(self) -> None:
+        if _valid_day(self._meta.get("since_day")):
+            return
+        self._meta["since_day"] = min(self._days) if self._days else day_of(self._clock())
+        self._dirty = True
+
     def _load(self) -> None:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except FileNotFoundError:
+            self._init_since_locked()
             return
         except (OSError, ValueError):
             self._set_aside()
+            self._init_since_locked()
             return
         if not isinstance(data, dict) or not isinstance(data.get("days"), dict):
             self._set_aside()
+            self._init_since_locked()
             return
         for day, entry in data["days"].items():
-            if isinstance(entry, dict) and isinstance(entry.get("hosts"), dict):
-                self._days[str(day)] = entry
+            if _valid_day(day) and isinstance(entry, dict) and isinstance(entry.get("hosts"), dict):
+                self._days[day] = entry
         meta = data.get("meta")
         self._meta = meta if isinstance(meta, dict) else {}
+        self._init_since_locked()
 
     def _set_aside(self) -> None:
         """An unreadable counter file is renamed, never deleted, and the counters start again."""
@@ -80,9 +110,12 @@ class NetStats:
             self.path.rename(self.path.with_name(f"{self.path.name}.bad-{stamp}"))
 
     def _trim_locked(self) -> None:
-        cutoff = day_of(self._clock() - KEEP_DAYS * 86400)
+        cutoff = _days_ago(self._clock(), KEEP_DAYS)
         for day in [d for d in self._days if d < cutoff]:
             del self._days[day]
+        since = self._meta.get("since_day")
+        if not _valid_day(since) or since < cutoff:
+            self._meta["since_day"] = cutoff
 
     def flush(self, force: bool = True) -> None:
         """Write the counters when they changed (``force=False``: at most every ``FLUSH_EVERY_S``)."""
@@ -150,9 +183,19 @@ class NetStats:
         with self._lock:
             return self._meta.get(key, default)
 
+    def meta_get_many(self, *keys: str) -> dict[str, Any]:
+        """Read multiple metadata keys atomically under one lock acquisition."""
+        with self._lock:
+            return {key: self._meta.get(key) for key in keys}
+
     def meta_set(self, key: str, value: Any) -> None:
         with self._lock:
             self._meta[key] = value
+            self._dirty = True
+
+    def meta_update(self, values: dict[str, Any]) -> None:
+        with self._lock:
+            self._meta.update(values)
             self._dirty = True
 
     # ---- reading ------------------------------------------------------------------------------------------------
@@ -178,6 +221,27 @@ class NetStats:
             out.append({"day": day, **self.bytes_for_day(day)})
         return out
 
+    def bytes_between(self, start: float, end: float) -> dict[str, int] | None:
+        """The bytes of the days from ``start`` to ``end``; None when the counters do not reach back to the first one."""
+        if not (_valid_ts(start) and _valid_ts(end)) or end < start:
+            return None
+        try:
+            first, last = day_of(start), day_of(end)
+        except (OverflowError, OSError, ValueError):
+            return None
+        if first > last:
+            return None
+        with self._lock:
+            cutoff = _days_ago(self._clock(), KEEP_DAYS)
+            since = self._meta.get("since_day")
+            candidates = [d for d in (since if _valid_day(since) else None,
+                                      min(self._days) if self._days else None) if d is not None]
+            floor = max(cutoff, min(candidates)) if candidates else cutoff
+            if first < floor:
+                return None
+            days = [entry.get("hosts", {}) for day, entry in self._days.items() if first <= day <= last]
+            return {net: sum(self._total(h, net) for hosts in days for h in hosts.values()) for net in NETS}
+
     def errors_today(self) -> int:
         with self._lock:
             return int((self._days.get(day_of(self._clock())) or {}).get("errors", 0))
@@ -188,8 +252,9 @@ class NetStats:
 
     def hosts(self, window_days: int = 7) -> list[dict[str, Any]]:
         """Every host seen in the last ``window_days`` days: today's calls and bytes, and the window's."""
-        today = day_of(self._clock())
-        first = day_of(self._clock() - (window_days - 1) * 86400)
+        now = self._clock()
+        today = day_of(now)
+        first = _days_ago(now, window_days - 1)
         found: dict[str, dict[str, Any]] = {}
         with self._lock:
             for day, entry in self._days.items():
