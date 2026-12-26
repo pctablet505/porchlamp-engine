@@ -35,6 +35,15 @@ def day_of(ts: float) -> str:
     return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
 
 
+def _days_ago(ts: float, days: int) -> str:
+    """Local calendar day ``days`` calendar days before ``ts`` (DST-safe)."""
+    return (datetime.fromtimestamp(ts) - timedelta(days=days)).strftime("%Y-%m-%d")
+
+
+def _valid_ts(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
 def _valid_day(value: object) -> bool:
     if not isinstance(value, str) or len(value) != 10:
         return False
@@ -101,7 +110,7 @@ class NetStats:
             self.path.rename(self.path.with_name(f"{self.path.name}.bad-{stamp}"))
 
     def _trim_locked(self) -> None:
-        cutoff = day_of(self._clock() - KEEP_DAYS * 86400)
+        cutoff = _days_ago(self._clock(), KEEP_DAYS)
         for day in [d for d in self._days if d < cutoff]:
             del self._days[day]
         since = self._meta.get("since_day")
@@ -174,6 +183,11 @@ class NetStats:
         with self._lock:
             return self._meta.get(key, default)
 
+    def meta_get_many(self, *keys: str) -> dict[str, Any]:
+        """Read multiple metadata keys atomically under one lock acquisition."""
+        with self._lock:
+            return {key: self._meta.get(key) for key in keys}
+
     def meta_set(self, key: str, value: Any) -> None:
         with self._lock:
             self._meta[key] = value
@@ -209,11 +223,16 @@ class NetStats:
 
     def bytes_between(self, start: float, end: float) -> dict[str, int] | None:
         """The bytes of the days from ``start`` to ``end``; None when the counters do not reach back to the first one."""
-        if not (math.isfinite(start) and math.isfinite(end)) or end < start:
+        if not (_valid_ts(start) and _valid_ts(end)) or end < start:
             return None
-        first, last = day_of(start), day_of(end)
+        try:
+            first, last = day_of(start), day_of(end)
+        except (OverflowError, OSError, ValueError):
+            return None
+        if first > last:
+            return None
         with self._lock:
-            cutoff = day_of(self._clock() - KEEP_DAYS * 86400)
+            cutoff = _days_ago(self._clock(), KEEP_DAYS)
             since = self._meta.get("since_day")
             candidates = [d for d in (since if _valid_day(since) else None,
                                       min(self._days) if self._days else None) if d is not None]
@@ -233,8 +252,9 @@ class NetStats:
 
     def hosts(self, window_days: int = 7) -> list[dict[str, Any]]:
         """Every host seen in the last ``window_days`` days: today's calls and bytes, and the window's."""
-        today = day_of(self._clock())
-        first = day_of(self._clock() - (window_days - 1) * 86400)
+        now = self._clock()
+        today = day_of(now)
+        first = _days_ago(now, window_days - 1)
         found: dict[str, dict[str, Any]] = {}
         with self._lock:
             for day, entry in self._days.items():

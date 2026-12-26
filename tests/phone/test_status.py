@@ -67,11 +67,11 @@ def test_the_snapshot_carries_every_field_of_the_contract_and_its_amendments(rig
     assert keys(s["cycle"]) == {"started", "last_finished", "next_due", "interval_days", "steps"}
     assert keys(s["cycle"]["steps"][0]) == {"id", "name", "state", "pct", "finished"}
     assert keys(s["github"]) >= {"calls_left", "limit", "resets_in_s", "floor", "in_use"}
-    assert keys(s["network"]) >= {"type", "mobile_allowed", "bytes_today", "bytes_7d"}
+    assert keys(s["network"]) >= {"type", "mobile_allowed", "bytes_today", "bytes_7d", "bytes_cycle"}
     assert keys(s["network"]["bytes_today"]) == {"wifi", "mobile"} and len(s["network"]["bytes_7d"]) == 7
     assert keys(s["phone"]) == {"battery_pct", "charging", "temp_c", "free_gb", "data_gb"}
     assert keys(s["lan"]) >= {"mode", "serving", "address", "share_until", "last_fetch", "ready_steps", "ready_gb"}
-    assert keys(s["tokens"]) == {"github", "lan"} and keys(s["tokens"]["github"]) == {"set", "state", "tested_at"}
+    assert keys(s["tokens"]) == {"github", "lan"} and keys(s["tokens"]["github"]) == {"set", "state", "tested_at", "ends"}
     assert keys(s["health"]) == {"last_error", "retries_today", "uptime_s"}
     assert keys(s["device"]) == {"power_save", "battery_optimized", "notifications_enabled", "data_saver", "wifi_ip"}
     assert [x["id"] for x in s["cycle"]["steps"]] == LAYERS
@@ -96,7 +96,8 @@ def test_first_run_with_no_tokens_and_no_list(tmp_path):
     assert s["headline"] == "Welcome to the collector"
     assert "Add the GitHub token and the link token" in s["detail"]
     assert {a["id"] for a in s["alerts"]} == {"no_token", "no_candidates"}
-    assert s["tokens"] == {"github": {"set": False, "state": "untested", "tested_at": None}, "lan": {"set": False}}
+    assert s["tokens"] == {"github": {"set": False, "state": "untested", "tested_at": None, "ends": None},
+                           "lan": {"set": False}}
     assert s["contacts"] == []
 
 

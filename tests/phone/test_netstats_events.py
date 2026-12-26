@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import time
 import urllib.parse
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -138,6 +139,50 @@ def test_bytes_between_respects_sixty_day_trim_legacy_files_and_corruption(tmp_p
     bad = NetStats(bad_path, legacy_clock)
     assert bad.bytes_between(day1, legacy_clock()) is None
     assert bad.bytes_between(legacy_clock(), legacy_clock()) == {"wifi": 0, "mobile": 0}
+
+
+def test_netstats_trim_and_bytes_between_retain_day_sixty_across_dst_fallback(tmp_path, monkeypatch):
+    """Crossing a 25-hour DST fall-back day must still retain Day 60 by local calendar date."""
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    # 2026-09-15 12:00 EDT (UTC-4) -> 2026-11-14 23:30 EST (UTC-5): exactly 60 calendar days across Nov 1 fall-back.
+    # Raw epoch subtraction (now - 60*86400) lands on 2026-09-16 00:30 EDT and would wrongly trim 2026-09-15.
+    day0 = datetime(2026, 9, 15, 16, 0, tzinfo=timezone.utc).timestamp()
+    day60_late = datetime(2026, 11, 15, 4, 30, tzinfo=timezone.utc).timestamp()
+    assert day_of(day0) == "2026-09-15"
+    assert day_of(day60_late) == "2026-11-14"
+
+    clock = FakeClock(day0)
+    path = tmp_path / "dst.json"
+    stats = NetStats(path, clock)
+    stats.add("api.github.com", "wifi", calls=1, recv=1234)
+    clock.now = day60_late
+    stats.add("api.github.com", "mobile", calls=1, recv=56)
+    stats.flush()
+
+    saved_days = json.loads(path.read_text(encoding="utf-8"))["days"]
+    assert "2026-09-15" in saved_days
+    assert stats.bytes_between(day0, day60_late) == {"wifi": 1234, "mobile": 56}
+
+
+def test_bytes_between_rejects_bool_overflow_and_invalid_inputs_and_meta_get_many(tmp_path):
+    clock = FakeClock(1_790_000_000.0)
+    stats = NetStats(tmp_path / "n.json", clock)
+    now = clock()
+    for bad_start, bad_end in [
+        (True, now),
+        (now, True),
+        (False, True),
+        (1e20, 1e20 + 10),
+        (-1e20, now),
+        (float("nan"), now),
+        (now, float("inf")),
+        ("1790000000", now),
+    ]:
+        assert stats.bytes_between(bad_start, bad_end) is None  # type: ignore[arg-type]
+
+    stats.meta_update({"a": 1, "b": "two"})
+    assert stats.meta_get_many("a", "b", "missing") == {"a": 1, "b": "two", "missing": None}
 
 
 def test_an_unreadable_counter_file_is_set_aside_not_deleted(tmp_path):

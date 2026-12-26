@@ -1,10 +1,10 @@
 """The engine's entry points for the Android app (called through Chaquopy by ``app_entry.py``). Standard library only.
 
-Every function of CONTRACT.md lives here: ``start``, ``stop``, ``pause``, ``resume``, ``status``, ``settings_get``,
-``settings_set``, ``override``, ``events``, ``export_log``, ``self_check``, ``test_token``, ``share``, ``danger`` and
-``update_device``. All but ``start``, ``stop``, ``pause``, ``resume``, ``override``, ``share`` and ``update_device``
-return JSON text (``export_log`` returns a path). Python decides everything and writes every sentence; the app only
-draws it and reports device facts.
+Every function of CONTRACT.md lives here: ``start``, ``stop``, ``pause``, ``resume``, ``mark_copied``, ``status``,
+``settings_get``, ``settings_set``, ``override``, ``events``, ``export_log``, ``self_check``, ``test_token``,
+``share``, ``danger`` and ``update_device``. All but ``start``, ``stop``, ``pause``, ``resume``, ``mark_copied``,
+``override``, ``share`` and ``update_device`` return JSON text (``export_log`` returns a path). Python decides
+everything and writes every sentence; the app only draws it and reports device facts.
 
 Secrets: ``start(files_dir, github_token, lan_token)`` takes both tokens in memory. They are never written to a file,
 a log, an event, an export, an archive, a status or an exception text: every outgoing string passes the redactor that
@@ -95,6 +95,7 @@ class Engine:
         self.controls = Controls(self.settings, clock=clock, state_dir=state, emit=self.event,
                                  free_gb=free_gb or (lambda: runner.shutil_free(self.home)),
                                  on_reason=self._reason_changed,
+                                 on_token_rejected=self._on_token_rejected,
                                  github_hosts=options.get("token_hosts", frozenset({"api.github.com"})))
         self.gate = Gate(stats=self.stats, controls=self.controls, log=self.log, clock=clock, **options)
         self.gate.on_rate_wait_end = self._rate_wait_ended
@@ -131,6 +132,8 @@ class Engine:
         self._uploaded_main_done: float | None = None
         self._uploaded_repo: str | None = None
         self._upload_lock = threading.Lock()
+        self._hold_lock = threading.Lock()
+        self._announced_hold: str | None = None
         self._life = threading.RLock()
         self._shutdown = threading.Event()
         self._cancel = threading.Event()
@@ -176,13 +179,21 @@ class Engine:
 
     def _saved_token_end(self, digest: str) -> float | None:
         """Saved expiration for ``digest``, or None if missing, unreadable, or bound to a different token."""
-        saved_digest = self.stats.meta_get("token_ends_digest")
-        saved_ends = self.stats.meta_get("token_ends")
+        meta = self.stats.meta_get_many("token_ends_digest", "token_ends")
+        saved_digest, saved_ends = meta["token_ends_digest"], meta["token_ends"]
         if (isinstance(saved_digest, str) and saved_digest == digest
                 and isinstance(saved_ends, (int, float)) and not isinstance(saved_ends, bool)
                 and math.isfinite(saved_ends)):
             return float(saved_ends)
         return None
+
+    def _on_token_rejected(self) -> None:
+        """Clear cached/persisted expiration when GitHub rejects the active token at runtime."""
+        self._set_token_end(None)
+        with self._life:
+            if (self._gh_token is not None and self._last_test is not None
+                    and self._last_test[0] == _digest(self._gh_token)):
+                self._last_test = (self._last_test[0], "rejected", self.clock(), None)
 
     def needs_token(self) -> bool:
         return any(layer != "LK" for layer in self.settings.value("layers"))
@@ -295,6 +306,10 @@ class Engine:
                         os.environ["GH_TOKEN"] = gh
                     self.event("info", "GitHub token set" if known else "GitHub token set, not tested yet", "", "network")
                 self.gate.kick()
+            elif gh is None:
+                meta = self.stats.meta_get_many("token_ends", "token_ends_digest")
+                if self.token_ends is not None or meta["token_ends"] is not None or meta["token_ends_digest"] is not None:
+                    self._set_token_end(None)
             if lan != self._lan_token:
                 old, self._lan_token = self._lan_token, lan
                 self.redactor.discard(old)
@@ -434,6 +449,8 @@ class Engine:
                            f"The collector was restarted at {status_mod.clock_text(self.restart_ts)}.", "progress")
             marker.write_text(str(int(self.clock())) + "\n", encoding="utf-8")
             self.log("engine started")
+            if was_stopped and not status_mod.is_idle(self):
+                self._surface_held()
             if self._threads_enabled:
                 self._spawn_threads()
 
@@ -486,6 +503,8 @@ class Engine:
             if not self.started or self.stopped:
                 return
             self.stopped = True
+            with self._hold_lock:
+                self._announced_hold = None
             self._shutdown.set()
             self.gate.stop()
             self._cancel.set()
@@ -507,6 +526,8 @@ class Engine:
 
     def mark_copied(self) -> None:
         """The owner says the finished data is on the computer: the finished notice ends."""
+        if self.stopped or not status_mod.is_idle(self) or status_mod.run_end(self.home) is None:
+            return
         status_mod.write_copied(self.home, self.clock())
         self.event("ok", "You marked the data as copied")
 
@@ -569,9 +590,9 @@ class Engine:
             self.controls.cycle_boundary()
             days = self.settings.value("interval_days")
             self.event("info", "Started a new cycle", f"{days} days after the last one finished.")
-            held = self.controls.evaluate()
-            if self.runstate.mode == "idle" and held is not None and held.code != "user":
-                self._say_reason(None, held)       # held from the start: not told while it was idle
+            self._surface_held()
+        elif name == "cycle_resume":
+            self._surface_held()
         elif name == "step_start":
             self.event("ok", f"Started step {where}: {status_mod.STEP_PHRASE.get(layer, str(layer))}")
         elif name == "step_done":
@@ -754,8 +775,22 @@ class Engine:
         self.event("info", f"Waited {status_mod.span_text(seconds)} for GitHub's hourly limit, then carried on", "",
                    "network")
 
+    def _surface_held(self) -> None:
+        """Log an active non-user hold that was latched while suppressed (idle/stopped), once."""
+        held = self.controls.evaluate()
+        if held is None or held.code in ("user", "starting"):
+            return
+        with self._hold_lock:
+            if self._announced_hold == held.code:
+                return
+            self._announced_hold = held.code
+        self._say_reason(None, held)
+
     def _reason_changed(self, old: Reason | None, new: Reason | None) -> None:
-        if self.stopped or self.runstate.mode == "idle":
+        if status_mod.idle_or_stopped(self):
+            if new is None or new.code == "user":
+                with self._hold_lock:
+                    self._announced_hold = None
             old = old if (old and old.code == "user") else None
             new = new if (new and new.code == "user") else None
             if old == new:
@@ -768,6 +803,8 @@ class Engine:
         s = self.settings.get()
         facts = self.controls.facts()
         if new is None:
+            with self._hold_lock:
+                self._announced_hold = None
             if old is None:
                 return
             if old.code in ("battery", "heat") and s[f"{old.code}_override"]:
@@ -785,8 +822,13 @@ class Engine:
             self.event("info", text, "", kind)
             return
         if new.code == "user":
+            with self._hold_lock:
+                self._announced_hold = None
             self.event("info", "Paused by you", "Progress is saved.")
-        elif new.code == "battery":
+            return
+        with self._hold_lock:
+            self._announced_hold = new.code
+        if new.code == "battery":
             level = s["battery_pause_pct"]
             self.event("warn", f"Paused: battery is at {facts.get('battery_pct')}%",
                        f"The limit is {level}%. It carries on at {level + 5}%.")
@@ -950,6 +992,7 @@ class Engine:
                     f"Accepted. {rl['remaining']:,} calls left this hour, resets at {status_mod.clock_text(rl['reset'])}.")
             elif rl.get("status") == 401:
                 c.set_token(True, "rejected", now)
+                self._on_token_rejected()
                 add("github", "GitHub token", False, "GitHub rejected the token. Paste a new one in Settings.")
             else:
                 add("github", "GitHub token", False, "Could not reach GitHub to check it.")
@@ -988,7 +1031,7 @@ class Engine:
         if self.stuck:
             add("progress", "Progress", False,
                 f"No progress for {status_mod.span_text(age, up=False)}. It looks stuck.")
-        elif self.runstate.mode == "idle":
+        elif status_mod.is_idle(self, now):
             due = self.next_due()
             add("progress", "Progress", True, "Idle: nothing to do until "
                 + (status_mod.date_text(due) if due else "the next cycle") + ".")
@@ -1099,6 +1142,7 @@ class Engine:
                 os.environ.pop(name, None)
             self.controls.set_token(False)
             self._set_token_end(None)
+        self.stats.flush()
         self.lan.set_token(None)
         self.gate.kick()
 
@@ -1125,14 +1169,15 @@ def _cold_status() -> str:
         "cycle": {"started": None, "last_finished": None, "next_due": None, "interval_days": 28, "steps": []},
         "github": {"calls_left": 0, "limit": 0, "resets_in_s": 0, "floor": 500, "in_use": False},
         "network": {"type": "none", "mobile_allowed": False, "bytes_today": {"wifi": 0, "mobile": 0},
-                    "bytes_7d": []},
+                    "bytes_7d": [], "bytes_cycle": None},
         "phone": {"battery_pct": None, "charging": False, "temp_c": None, "free_gb": 0.0, "data_gb": 0.0},
         "contacts": [], "lan": {"mode": "manual", "serving": False, "address": None, "share_until": None,
                                 "last_fetch": None, "ready_steps": 0, "ready_gb": 0.0},
         "delivery": {"mode": "lan", "drop_repo": "",
                      "upload_token": {"set": False, "state": "untested", "tested_at": None},
                      "uploading": False, "last_upload": None, "last_tag": None, "last_error": None},
-        "tokens": {"github": {"set": False, "state": "untested", "tested_at": None}, "lan": {"set": False}},
+        "tokens": {"github": {"set": False, "state": "untested", "tested_at": None, "ends": None},
+                   "lan": {"set": False}},
         "alerts": [], "health": {"last_error": None, "retries_today": 0, "uptime_s": 0},
         "device": {"power_save": False, "battery_optimized": False, "notifications_enabled": True,
                    "data_saver": False, "wifi_ip": None}})

@@ -270,6 +270,7 @@ class Controls:
                  free_gb: Callable[[], float] = lambda: 1e9, state_dir: Path | str | None = None,
                  emit: Callable[..., object] | None = None,
                  on_reason: Callable[[Reason | None, Reason | None], object] | None = None,
+                 on_token_rejected: Callable[[], object] | None = None,
                  github_hosts: frozenset[str] | set[str] = frozenset({"api.github.com"})) -> None:
         self.settings = settings
         self.github_hosts = frozenset(github_hosts)   # the hosts that need the accepted token
@@ -278,6 +279,7 @@ class Controls:
         self._state_dir = Path(state_dir) if state_dir else None
         self._emit = emit
         self.on_reason = on_reason
+        self.on_token_rejected = on_token_rejected
         self._lock = threading.RLock()
         self.device: dict[str, Any] = {}
         self.device_known = False
@@ -522,6 +524,8 @@ class Controls:
             else:
                 reject = False
         if reject:
+            if self.on_token_rejected is not None:
+                self.on_token_rejected()
             self._say("err", "GitHub rejected the token", "Three tries in a row were refused (status 401).", "network")
             self.evaluate(force=True)
 
