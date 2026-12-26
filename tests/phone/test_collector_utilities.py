@@ -504,3 +504,52 @@ def test_start_with_no_github_token_clears_stale_token_ends_and_remove_tokens_fl
         assert on_disk["token_ends_digest"] is None
     finally:
         srv.close()
+
+
+def test_bytes_cycle_ignores_refresh_prev_when_cycle_open_on_restart_or_layer_added_while_idle(tmp_path):
+    """_cycle_window must use cycle.open when open during startup and state/refresh run_end when idle."""
+    # Scenario 1: Cycle 1 retired in refresh-prev; Cycle 2 restarted mid-LK (cycle.open + MAIN.done, mode='starting').
+    r = Rig(tmp_path / "mid_lk")
+    t_prev = T0
+    r.eng.stats.add("api.github.com", "wifi", calls=1, recv=111)    # Cycle 1 day
+    prev = r.home / "state" / "refresh-prev"
+    prev.mkdir(parents=True, exist_ok=True)
+    (prev / "MAIN.done").write_text(datetime.fromtimestamp(t_prev, timezone.utc).strftime(ISO) + "\n", encoding="utf-8")
+
+    r.clock.advance(5 * DAY)
+    t_open = r.clock()
+    r.eng.stats.add("api.github.com", "wifi", calls=1, recv=500)    # Cycle 2 L1..L4 day
+    r.mark("cycle.open", t_open)
+    for lay in ("L1", "L0", "L2", "L3g", "L3c", "L4"):
+        r.mark(f"{lay}.complete", t_open + 3600)
+    r.mark("MAIN.done", t_open + 3600)
+    r.clock.advance(DAY)
+    r.eng.stats.add("deps.dev", "mobile", calls=1, recv=250)        # Cycle 2 LK day (today)
+    r.eng.stats.flush()
+
+    restarted = Rig(tmp_path / "mid_lk")
+    restarted.clock.now = r.clock()
+    assert restarted.eng.runstate.mode == "starting"
+    assert restarted.status()["network"]["bytes_cycle"] == {"wifi": 500, "mobile": 250}
+
+    # Scenario 2: Idle after Cycle 2 finished (L1..L4 only), then user enables LK while refresh-prev holds Cycle 1.
+    r2 = Rig(tmp_path / "added_lk")
+    r2.eng.settings.set({"layers": ["L1", "L0", "L2", "L3g", "L3c", "L4"]})
+    r2.eng.stats.add("api.github.com", "wifi", calls=1, recv=222)   # Cycle 1 day
+    prev2 = r2.home / "state" / "refresh-prev"
+    prev2.mkdir(parents=True, exist_ok=True)
+    (prev2 / "MAIN.done").write_text(datetime.fromtimestamp(T0, timezone.utc).strftime(ISO) + "\n", encoding="utf-8")
+
+    r2.clock.advance(5 * DAY)
+    c2_start = r2.clock()
+    r2.mark("L1.staged", c2_start)
+    r2.eng.stats.add("api.github.com", "wifi", calls=1, recv=700)   # Cycle 2 day 1
+    r2.clock.advance(DAY)
+    c2_end = r2.clock()
+    r2.eng.stats.add("api.github.com", "mobile", calls=1, recv=80)  # Cycle 2 day 2
+    for lay in ("L1", "L0", "L2", "L3g", "L3c", "L4"):
+        r2.mark(f"{lay}.complete", c2_end)
+    r2.mark("MAIN.done", c2_end)
+    r2.eng.runstate.mode = "idle"
+    r2.eng.settings.set({"layers": LAYERS})                         # newly enables LK -> last_finished falls back to refresh-prev
+    assert r2.status()["network"]["bytes_cycle"] == {"wifi": 700, "mobile": 80}

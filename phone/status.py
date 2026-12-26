@@ -391,22 +391,22 @@ def data_waits(e: Any, now: float) -> bool:
             or e.last_upload_at < end - COPIED_SLACK_S)
 
 
-def _cycle_window(home: Path, rs: Any, times: dict[str, float],
-                  last_finished: float | None, now: float) -> tuple[float, float] | None:
+def _cycle_window(home: Path, rs: Any, times: dict[str, float], now: float) -> tuple[float, float] | None:
     """``(start, end)`` of the active or most recently finished cycle in ``state/refresh``, or None."""
     refresh = home / "state" / "refresh"
-    if rs.mode == "running":
-        start = rs.cycle_started if rs.cycle_started is not None else marker_ts(refresh / "cycle.open")
+    cycle_open = refresh / "cycle.open"
+    if rs.mode == "running" or cycle_open.is_file():
+        start = rs.cycle_started if rs.cycle_started is not None else marker_ts(cycle_open)
         return (start, now) if start is not None else None
-    if last_finished is not None and (refresh / "MAIN.done").is_file():
-        candidates = [ts for ts in (rs.cycle_started, *times.values(), last_finished)
-                      if ts is not None and ts <= last_finished]
+    end = run_end(home)
+    if end is not None:
+        candidates = [ts for ts in (rs.cycle_started, *times.values(), end) if ts is not None and ts <= end]
         for layer in STEP_ORDER:
             ts = marker_ts(refresh / f"{layer}.staged")
-            if ts is not None and ts <= last_finished:
+            if ts is not None and ts <= end:
                 candidates.append(ts)
         if candidates:
-            return (min(candidates), last_finished)
+            return (min(candidates), end)
     return None
 
 
@@ -573,7 +573,7 @@ def build(e: Any) -> dict[str, Any]:
         resume_at = rate[1]
     override = reason.override if reason is not None and state == "paused" else None
 
-    window = _cycle_window(home, rs, times, last_finished, now)
+    window = _cycle_window(home, rs, times, now)
     bytes_cycle = e.stats.bytes_between(window[0], window[1]) if window is not None else None
 
     snapshot = {
